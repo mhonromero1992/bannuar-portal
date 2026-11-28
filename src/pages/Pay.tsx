@@ -4,8 +4,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { errorText, fmtDate, fmtMoney } from '../lib/format';
-import { useSites } from '../lib/refs';
-import { compileLines, ruleFor, sampleRun, shiftSlots, timeLabel, VARIABLES, type FormulaLine, type NightRule, type PayRule } from '../lib/pay';
+import { useAreas, useSites, useWageRegions } from '../lib/refs';
+import { compileLines, paysPremiums, ruleFor, sampleRun, SAMPLE_COUNTS, shiftSlots, timeLabel, inForce, VARIABLES, WEEKDAYS, type FormulaLine, type NightRule, type PayRule } from '../lib/pay';
 import { Badge, Dialog, Empty, ErrorState, Loading, SelectField, TextArea, TextField, useToast } from '../ui/kit';
 import { useClients } from './Posts';
 
@@ -18,10 +18,16 @@ export const NIGHT_RULES: { value: NightRule; label: string }[] = [
 export const nightShort = (r: Pick<PayRule, 'night_diff' | 'night_diff_hours'>) =>
   r.night_diff === 'last_shift' ? `Last shift, ${Number(r.night_diff_hours)} hours a duty` : r.night_diff === 'night_hours' ? '10pm to 6am, by the hour' : 'None';
 
+/** The holiday and rest-day lines: what those duties earn on top, at the area's table of rates. */
+const PREMIUM_LINES: FormulaLine[] = [
+  { code: 'holiday', label: 'Holiday premium', formula: 'holiday_premium', kind: 'earning', thirteenth: false },
+  { code: 'rest_day', label: 'Rest day premium', formula: 'restday_premium', kind: 'earning', thirteenth: false },
+];
 const STANDARD_LINES: FormulaLine[] = [
   { code: 'basic', label: 'Basic pay', formula: 'rate * regular_hours', kind: 'earning', thirteenth: true },
-  { code: 'overtime', label: 'Overtime pay', formula: 'rate * 125% * overtime_hours', kind: 'earning', thirteenth: false },
-  { code: 'night_diff', label: 'Night differential', formula: 'rate * 10% * night_hours', kind: 'earning', thirteenth: false },
+  { code: 'overtime', label: 'Overtime pay', formula: 'rate * ot_rate * overtime_hours', kind: 'earning', thirteenth: false },
+  { code: 'night_diff', label: 'Night differential', formula: 'rate * nd_rate * night_hours', kind: 'earning', thirteenth: false },
+  ...PREMIUM_LINES,
 ];
 const DUTIES = [{ value: '8', label: '8 hours' }, { value: '12', label: '12 hours' }, { value: '24', label: '24 hours' }];
 const hours = (n: number) => Number(n.toFixed(2)).toString();
@@ -209,14 +215,23 @@ function RuleForm({ rule, onDone }: { rule?: PayRule; onDone: () => void }) {
           </table>
         </div>
         {!readOnly && <div><button className="btn btn-line btn-sm" type="button" onClick={() => setLines([...lines, { code: '', label: '', formula: '', kind: 'earning', thirteenth: false }])}>Add a line</button></div>}
+        {!paysPremiums({ formulas: lines }) && (
+          <div className="callout warn">
+            <b>This rule pays no holiday or rest-day premium.</b> Duties on a holiday or on the guard's rest day are paid as ordinary days. The lines <span className="code">holiday_premium</span> and <span className="code">restday_premium</span> pay them at the rates of each post's area (Settings → Wages and premiums).
+            {!readOnly && <> <button className="link-btn" type="button" onClick={() => {
+              const taken = new Set(lines.map((l) => l.code));
+              setLines([...lines.filter((l) => l.kind !== 'deduction'), ...PREMIUM_LINES.map((l) => (taken.has(l.code) ? { ...l, code: `${l.code}_premium` } : l)), ...lines.filter((l) => l.kind === 'deduction')]);
+            }}>Add the two lines</button></>}
+          </div>
+        )}
         <details>
           <summary>Names a formula can use</summary>
           <dl className="dl">{VARIABLES.map((x) => <Fragment key={x.name}><dt className="code">{x.name}</dt><dd>{x.meaning}</dd></Fragment>)}</dl>
         </details>
         <div className="callout">
-          <b>Example: ₱100.00 an hour, 13 duties of 12 hours from 6:00 PM</b>
+          <b>Example: ₱100.00 an hour, 13 duties of 12 hours from 6:00 PM, {SAMPLE_COUNTS.holiday} on a regular holiday and {SAMPLE_COUNTS.rest} on the rest day</b>
           <p className="small muted" style={{ margin: '4px 0 8px' }}>
-            regular_hours {hours(sample.vars.regular_hours)} · overtime_hours {hours(sample.vars.overtime_hours)} · night_hours {hours(sample.vars.night_hours)}
+            regular_hours {hours(sample.vars.regular_hours)} · overtime_hours {hours(sample.vars.overtime_hours)} · night_hours {hours(sample.vars.night_hours)} · at the Labor Code's rates
           </p>
           {sample.lines.length ? (
             <table className="table">
@@ -303,11 +318,16 @@ function ClientRates() {
 }
 
 /* ---------------------------------------------------------------- the post's pay: rule, duty pattern, rates */
-export function PostPay({ site }: { site: { id: string; name: string; client_id: string | null; pay_rule_id: string | null; duty_hours: number; first_shift_start: string } }) {
+export function PostPay({ site }: { site: { id: string; name: string; client_id: string | null; pay_rule_id: string | null; duty_hours: number; first_shift_start: string; area_id?: string | null; wage_region_id?: string | null } }) {
   const { can } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
   const rules = usePayRules();
+  const regions = useWageRegions();
+  const areas = useAreas();
+  const areaRegion = (areas.data as { id: string; wage_region_id?: string | null }[] | undefined)?.find((a) => a.id === site.area_id)?.wage_region_id ?? null;
+  const region = regions.data?.find((r) => r.id === (site.wage_region_id ?? areaRegion));
+  const wage = region ? inForce(region.wages) : undefined;
   const rates = useQuery({
     queryKey: ['post-rates', site.id, site.client_id],
     queryFn: async () => {
@@ -351,6 +371,8 @@ export function PostPay({ site }: { site: { id: string; name: string; client_id:
   const own = rates.data?.own ?? [];
   const client = rates.data?.client ?? [];
   const reg = Number(rule?.regular_hours ?? 8);
+  const current = inForce(own) ?? inForce(client);
+  const minimumHourly = wage ? Number(wage.daily_wage) / 8 : null;
   return (
     <div className="panel" style={{ marginTop: 16 }}>
       <div className="panel-head"><h2>Pay at this post</h2></div>
@@ -386,7 +408,16 @@ export function PostPay({ site }: { site: { id: string; name: string; client_id:
                 </table>
               ) : client.length ? (
                 <p className="callout">This post uses its client's rate: <b>{fmtMoney(client[0].hourly_rate)}</b> an hour from {fmtDate(client[0].effective_from)}.</p>
-              ) : <p className="callout warn">No hourly rate yet, so pay and the 13th month cannot be worked out for this post.</p>}
+              ) : wage ? (
+                <p className="callout">No rate of its own: this post pays its region's minimum wage, <b>{fmtMoney(minimumHourly)}</b> an hour ({fmtMoney(wage.daily_wage)} a day), and follows each new wage order.</p>
+              ) : <p className="callout warn">No hourly rate, and no minimum wage for its region, so pay and the 13th month cannot be worked out for this post.</p>}
+              {current && minimumHourly !== null && Number(current.hourly_rate) < minimumHourly - 1e-9 && (
+                <p className="callout warn" role="alert">{fmtMoney(current.hourly_rate)} an hour is below the region's minimum wage of {fmtMoney(minimumHourly)} an hour.</p>
+              )}
+              <p className="muted small">
+                {region ? <>Minimum wage region: <b>{region.name}</b>{wage ? <>, {fmtMoney(wage.daily_wage)} a day from {fmtDate(wage.effective_from)}{wage.wage_order ? ` (${wage.wage_order})` : ''}</> : ', no wage entered yet'}.</> : 'No minimum wage region: set one on the post or its area.'}
+                {site.wage_region_id ? ' Set on this post.' : region ? ' From its area.' : ''}
+              </p>
               {can.payroll && (
                 <form className="form" onSubmit={add}>
                   <div className="form-row">
@@ -406,7 +437,8 @@ export function PostPay({ site }: { site: { id: string; name: string; client_id:
 }
 
 /* ---------------------------------------------------------------- an employee's assignment history */
-interface AssignmentRow { id: string; site_id: string; start_date: string; end_date: string | null; duty_hours: number; shift_start: string; note: string | null; site: { name: string } | null }
+interface AssignmentRow { id: string; site_id: string; start_date: string; end_date: string | null; duty_hours: number; shift_start: string; rest_day: number | null; note: string | null; site: { name: string } | null }
+const REST_DAYS = WEEKDAYS.map((d, i) => ({ value: String(i), label: d }));
 
 export function AssignmentHistory({ employeeId }: { employeeId: string }) {
   const { can } = useAuth();
@@ -416,7 +448,7 @@ export function AssignmentHistory({ employeeId }: { employeeId: string }) {
   const q = useQuery({
     queryKey: ['assignments', employeeId],
     queryFn: async () => {
-      const { data, error } = await supabase.from('employee_assignments').select('id,site_id,start_date,end_date,duty_hours,shift_start,note,site:sites(name)').eq('employee_id', employeeId).order('start_date', { ascending: false });
+      const { data, error } = await supabase.from('employee_assignments').select('id,site_id,start_date,end_date,duty_hours,shift_start,rest_day,note,site:sites(name)').eq('employee_id', employeeId).order('start_date', { ascending: false });
       if (error) throw error;
       return data as unknown as AssignmentRow[];
     },
@@ -431,11 +463,11 @@ export function AssignmentHistory({ employeeId }: { employeeId: string }) {
   return (
     <div className="panel" style={{ marginTop: 16 }}>
       <div className="panel-head"><h2>Assignment history</h2>{edit && <button className="btn btn-line btn-sm" type="button" onClick={() => setEditing('new')}>Add an assignment</button>}</div>
-      <p className="muted small" style={{ padding: '0 16px 12px' }}>Pay for a cutoff and the 13th month follow these dates and each post's rate. Deploying adds a line here; correct past ones when needed.</p>
+      <p className="muted small" style={{ padding: '0 16px 12px' }}>Pay for a cutoff and the 13th month follow these dates and each post's rate; a duty on the rest day earns the rest-day rate. Deploying adds a line here, with the rest day the guard had before; correct past ones when needed.</p>
       {q.isLoading ? <Loading /> : q.error ? <ErrorState error={errorText(q.error)} /> : !q.data?.length ? <Empty title="No assignments yet">Deploy the employee to a post to start the history.</Empty> : (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Post</th><th>From</th><th>To</th><th>Duty</th><th>Shift</th>{edit && <th />}</tr></thead>
+            <thead><tr><th>Post</th><th>From</th><th>To</th><th>Duty</th><th>Shift</th><th>Rest day</th>{edit && <th />}</tr></thead>
             <tbody>{q.data.map((a) => (
               <tr key={a.id}>
                 <td><Link className="cell-main" to={`/posts/${a.site_id}`}>{a.site?.name ?? 'Post'}</Link>{a.note && <span className="cell-sub">{a.note}</span>}</td>
@@ -443,6 +475,7 @@ export function AssignmentHistory({ employeeId }: { employeeId: string }) {
                 <td className="tabular">{a.end_date ? fmtDate(a.end_date) : <Badge tone="ok">Now</Badge>}</td>
                 <td>{a.duty_hours} hours</td>
                 <td>{shiftSlots(a.duty_hours, a.shift_start).find((s) => s.start === a.shift_start.slice(0, 5))?.label ?? `From ${timeLabel(a.shift_start)}`}</td>
+                <td>{a.rest_day === null || a.rest_day === undefined ? <span className="muted">None set</span> : WEEKDAYS[a.rest_day]}</td>
                 {edit && <td><span className="row"><button className="link-btn" type="button" onClick={() => setEditing(a)}>Edit</button><button className="link-btn" type="button" onClick={() => remove(a)}>Remove</button></span></td>}
               </tr>
             ))}</tbody>
@@ -459,7 +492,7 @@ export function AssignmentHistory({ employeeId }: { employeeId: string }) {
 function AssignmentForm({ employeeId, a, onDone }: { employeeId: string; a?: AssignmentRow; onDone: () => void }) {
   const toast = useToast();
   const sites = useSites();
-  const [v, setV] = useState({ site_id: a?.site_id ?? '', start_date: a?.start_date ?? '', end_date: a?.end_date ?? '', note: a?.note ?? '' });
+  const [v, setV] = useState({ site_id: a?.site_id ?? '', start_date: a?.start_date ?? '', end_date: a?.end_date ?? '', note: a?.note ?? '', rest_day: a?.rest_day === null || a?.rest_day === undefined ? '' : String(a.rest_day) });
   const [shift, setShift] = useState({ duty: a?.duty_hours ?? 12, start: (a?.shift_start ?? '06:00').slice(0, 5) });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -468,7 +501,7 @@ function AssignmentForm({ employeeId, a, onDone }: { employeeId: string; a?: Ass
     e.preventDefault();
     if (!v.site_id || !v.start_date) return setError('Choose the post and the first day.');
     if (v.end_date && v.end_date < v.start_date) return setError('The last day is before the first day.');
-    const row = { employee_id: employeeId, site_id: v.site_id, start_date: v.start_date, end_date: v.end_date || null, duty_hours: shift.duty, shift_start: shift.start, note: v.note.trim() || null };
+    const row = { employee_id: employeeId, site_id: v.site_id, start_date: v.start_date, end_date: v.end_date || null, duty_hours: shift.duty, shift_start: shift.start, rest_day: v.rest_day === '' ? null : Number(v.rest_day), note: v.note.trim() || null };
     setBusy(true);
     const res = a ? await supabase.from('employee_assignments').update(row).eq('id', a.id) : await supabase.from('employee_assignments').insert(row);
     setBusy(false);
@@ -486,6 +519,7 @@ function AssignmentForm({ employeeId, a, onDone }: { employeeId: string; a?: Ass
         <TextField label="To" type="date" optional value={v.end_date} onChange={(e) => setV({ ...v, end_date: e.target.value })} hint="Leave empty while the employee is still there." />
       </div>
       <ShiftPicker firstStart={post?.first_shift_start} value={shift} onChange={setShift} />
+      <SelectField label="Rest day" optional value={v.rest_day} placeholder="None set" options={REST_DAYS} onChange={(e) => setV({ ...v, rest_day: e.target.value })} hint="A duty on this weekday earns the rest-day rate of the post's area." />
       <TextField label="Note" optional value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} />
       <p className="muted small">This corrects the history only. To move the employee now, use Deploy.</p>
       <div className="form-foot"><button className="btn" type="submit" aria-busy={busy}>Save</button></div>

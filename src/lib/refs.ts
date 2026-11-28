@@ -6,9 +6,27 @@ export function useAreas() {
   return useQuery({
     queryKey: ['areas'],
     queryFn: async () => {
-      const { data, error } = await supabase.from('areas').select('id,name,region,office_address,is_active').order('name');
+      const { data, error } = await supabase.from('areas').select('id,name,region,office_address,is_active,wage_region_id').order('name');
       if (error) throw error;
       return data;
+    },
+    staleTime: 60_000,
+  });
+}
+
+/** Wage regions with each wage order (daily minimum wage from a date), newest first. */
+export function useWageRegions() {
+  return useQuery({
+    queryKey: ['wage-regions'],
+    queryFn: async () => {
+      const [regions, wages] = await Promise.all([
+        supabase.from('wage_regions').select('id,name,sort_order').order('sort_order').order('name'),
+        supabase.from('regional_wages').select('id,wage_region_id,effective_from,daily_wage,wage_order').order('effective_from', { ascending: false }),
+      ]);
+      if (regions.error) throw regions.error;
+      if (wages.error) throw wages.error;
+      const list = (wages.data ?? []) as { id: string; wage_region_id: string; effective_from: string; daily_wage: number; wage_order: string | null }[];
+      return (regions.data as { id: string; name: string; sort_order: number }[]).map((r) => ({ ...r, wages: list.filter((w) => w.wage_region_id === r.id) }));
     },
     staleTime: 60_000,
   });

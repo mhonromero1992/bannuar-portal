@@ -13,6 +13,7 @@ import { AssignmentHistory, ShiftPicker, defaultShift } from './Pay';
 import { EmployeeForm, type EmployeeRow } from './EmployeeForm';
 import { IssueCoeForm, downloadCertificate } from './coeShared';
 import { EmployeeAttendance } from './employeeAttendance';
+import { useEmployeeTypes } from './paySettings';
 import { DocCheckLine, AskClaude, useDocChecks } from './documentCheck';
 
 type Tab = 'profile' | 'deployment' | 'attendance' | 'ids' | 'pay' | 'documents' | 'leave' | 'payslips' | 'certificates' | 'account';
@@ -75,8 +76,9 @@ export default function EmployeeDetail() {
 function Profile({ e }: { e: EmployeeRow }) {
   const { can } = useAuth();
   const [editing, setEditing] = useState(false);
+  const types = useEmployeeTypes();
   const rows: [string, string | null | undefined][] = [
-    ['Employee number', e.employee_no], ['Position', e.position], ['Employment', EMPLOYMENT_TYPE[e.employment_type]],
+    ['Employee number', e.employee_no], ['Position', e.position], ['Type', types.data?.find((t) => t.code === e.employee_type)?.name ?? e.employee_type], ['Employment', EMPLOYMENT_TYPE[e.employment_type]],
     ['Field personnel', e.is_field ? 'Yes' : 'No (office)'], ['Birthday', fmtDate(e.birthdate)], ['Sex', e.sex], ['Civil status', e.civil_status],
     ['Mobile', e.mobile_no], ['Email', e.email], ['Present address', e.present_address], ['Provincial address', e.provincial_address],
     ['Hired', fmtDate(e.date_hired)], ['Regularized', fmtDate(e.date_regularized)], ['Separated', fmtDate(e.date_separated)],
@@ -357,7 +359,10 @@ function PayRate({ employeeId }: { employeeId: string }) {
 
 export function PayslipView({ p }: { p: Record<string, unknown> & { period?: { label: string } } }) {
   const n = (k: string) => Number(p[k] ?? 0);
-  const earn: [string, number][] = [['Basic pay', n('basic_pay')], ['Overtime', n('overtime_pay')], ['Night differential', n('night_diff_pay')], ['Holiday pay', n('holiday_pay')], ['Allowances', n('allowances')], ['Other earnings', n('other_earnings')]];
+  // the lines under their own names (13th month pay, rest day premium, an allowance), as the PDF shows them
+  const named = (Array.isArray(p.earnings_detail) ? (p.earnings_detail as { label: string; amount: number }[]) : []).map((l): [string, number] => [l.label, Number(l.amount)]);
+  const rest = Math.round((n('other_earnings') - named.reduce((t, [, v]) => t + v, 0)) * 100) / 100;
+  const earn: [string, number][] = [['Basic pay', n('basic_pay')], ['Overtime', n('overtime_pay')], ['Night differential', n('night_diff_pay')], ['Holiday pay', n('holiday_pay')], ['Allowances', n('allowances')], ...named, ['Other earnings', rest]];
   const ded: [string, number][] = [['SSS', n('sss')], ['PhilHealth', n('philhealth')], ['Pag-IBIG', n('pagibig')], ['Withholding tax', n('withholding_tax')], ['Loans', n('loans')], ['Other deductions', n('other_deductions')]];
   const lines = (arr: [string, number][]) => arr.filter(([, v]) => v !== 0).map(([k, v]) => <div key={k} style={{ display: 'contents' }}><dt>{k}</dt><dd className="tabular">{fmtMoney(v)}</dd></div>);
   return (

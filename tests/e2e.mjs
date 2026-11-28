@@ -50,25 +50,43 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const jwt = (sub) => `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub, role: 'authenticated', aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600, email: 'ana@bannuar.test' })}.sig`;
 const user = { id: 'u-admin', aud: 'authenticated', role: 'authenticated', email: 'ana@bannuar.test', email_confirmed_at: now, user_metadata: {}, app_metadata: { provider: 'email' }, created_at: now };
 const session = () => ({ access_token: jwt('u-admin'), token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'refresh-1', user });
-const emp = (id, no, first, last, extra = {}) => ({ id, employee_no: no, first_name: first, middle_name: null, last_name: last, suffix: null, position: 'Security Guard', status: 'active', date_hired: '2023-01-10', floating_since: null, user_id: null, site_id: 's1', is_field: true, birthdate: '1992-02-02', sex: 'female', civil_status: 'single', mobile_no: '09171110002', email: null, present_address: 'Bauang, La Union', provincial_address: null, employment_type: 'regular', date_regularized: null, date_separated: null, separation_reason: null, area_id: 'a1', emergency_contact_name: null, emergency_contact_relation: null, emergency_contact_phone: null, notes: null, created_at: now, updated_at: now, site: { id: 's1', name: 'Post A · Main Gate', city: 'San Fernando' }, area: { id: 'a1', name: 'La Union' }, ...extra });
+const emp = (id, no, first, last, extra = {}) => ({ id, employee_no: no, first_name: first, middle_name: null, last_name: last, suffix: null, position: 'Security Guard', status: 'active', date_hired: '2023-01-10', floating_since: null, user_id: null, site_id: 's1', is_field: true, birthdate: '1992-02-02', sex: 'female', civil_status: 'single', mobile_no: '09171110002', email: null, present_address: 'Bauang, La Union', provincial_address: null, employment_type: 'regular', employee_type: 'guard', date_regularized: null, date_separated: null, separation_reason: null, area_id: 'a1', emergency_contact_name: null, emergency_contact_relation: null, emergency_contact_phone: null, notes: null, created_at: now, updated_at: now, site: { id: 's1', name: 'Post A · Main Gate', city: 'San Fernando' }, area: { id: 'a1', name: 'La Union' }, ...extra });
 const E = {
-  e1: emp('e1', 'G-001', 'Dante', 'Cruz', { position: 'Detachment Commander', sex: 'male', user_id: 'u-dc' }),
+  e1: emp('e1', 'G-001', 'Dante', 'Cruz', { position: 'Detachment Commander', employee_type: 'supervisor', sex: 'male', user_id: 'u-dc' }),
   e2: emp('e2', 'G-002', 'Bea', 'Lim'),
   e3: emp('e3', 'G-003', 'Carlo', 'Diaz', { status: 'floating', site_id: null, site: null, floating_since: '2026-05-01', sex: 'male' }),
 };
 const empMini = (e) => ({ id: e.id, employee_no: e.employee_no, first_name: e.first_name, middle_name: null, last_name: e.last_name, suffix: null, site_id: e.site_id });
 const T = {
-  areas: [{ id: 'a1', name: 'La Union', region: 'Region I', office_address: null, is_active: true }],
+  areas: [{ id: 'a1', name: 'La Union', region: 'Region I', office_address: null, is_active: true, wage_region_id: 'wr1' }, { id: 'a2', name: 'Baguio', region: null, office_address: null, is_active: true, wage_region_id: null }],
+  // the pay settings (section 23): Region I's minimum wage, the standard table, holidays, the 13th month from October, the types
+  wage_regions: [{ id: 'wr2', name: 'NCR (National Capital Region)', sort_order: 10 }, { id: 'wr1', name: 'Region I (Ilocos Region)', sort_order: 30 }],
+  regional_wages: [{ id: 'rw1', wage_region_id: 'wr1', effective_from: '2026-01-01', daily_wage: 560, wage_order: 'RB-I-24' }],
+  premium_rates: [{ id: 'pt-std', name: 'Standard', is_default: true, area_ids: [], overtime: 125, rest_day: 130, rest_day_ot: 169, special_day: 130, special_day_ot: 169, special_rest_day: 150, special_rest_day_ot: 195, holiday: 200, holiday_ot: 260, holiday_rest_day: 260, holiday_rest_day_ot: 338, notes: 'The Labor Code\'s rates. Covers every area no other table names.' }],
+  holidays: [{ id: 'h1', day: '2026-11-01', name: 'All Saints\' Day', kind: 'special', area_ids: [] }, { id: 'h2', day: '2026-11-30', name: 'Bonifacio Day', kind: 'regular', area_ids: [] }],
+  pay_settings: [{ id: true, night_diff_pct: 10, thirteenth_cutoff_month: 10, updated_at: now }],
+  employee_types: [
+    { code: 'guard', name: 'Security guard', is_security: true, is_field: true, pay_basis: 'post_rate', sort_order: 10, is_active: true },
+    { code: 'supervisor', name: 'Supervisor', is_security: true, is_field: true, pay_basis: 'post_rate', sort_order: 20, is_active: true },
+    { code: 'janitor', name: 'Janitor', is_security: false, is_field: true, pay_basis: 'minimum_wage', sort_order: 30, is_active: true },
+    { code: 'office', name: 'Office staff', is_security: false, is_field: false, pay_basis: 'post_rate', sort_order: 40, is_active: true },
+  ],
+  type_allowances: [
+    { id: 'ta1', employee_type: 'supervisor', code: 'sup', label: 'Supervisory allowance (SUP)', amount: 50, per: 'duty', note: null },
+    { id: 'ta2', employee_type: 'janitor', code: 'supply_allowance', label: 'Supply allowance', amount: 0, per: 'duty', note: null },
+  ],
   sites: [
     { id: 's1', name: 'Post A · Main Gate', code: 'PA', city: 'San Fernando', area_id: 'a1', is_active: true, client_id: 'c1', address: null, province: 'La Union', region: 'Region I', guards_required: 3, notes: null, latitude: null, longitude: null, geofence_radius_m: 150, pay_rule_id: null, duty_hours: 12, first_shift_start: '06:00:00', client: { name: 'Acme Mart' }, area: { name: 'La Union' } },
     { id: 's2', name: 'Post B · Warehouse', code: 'PB', city: 'San Juan', area_id: 'a1', is_active: true, client_id: 'c1', address: null, province: 'La Union', region: 'Region I', guards_required: 2, notes: null, latitude: null, longitude: null, geofence_radius_m: 150, pay_rule_id: null, duty_hours: 12, first_shift_start: '06:00:00', client: { name: 'Acme Mart' }, area: { name: 'La Union' } },
-    { id: 's3', name: 'Post C · Lobby', code: 'PC', city: 'San Juan', area_id: 'a1', is_active: true, client_id: 'c1', address: null, province: 'La Union', region: 'Region I', guards_required: 2, notes: null, latitude: null, longitude: null, geofence_radius_m: 150, pay_rule_id: null, duty_hours: 12, first_shift_start: '06:00:00', client: { name: 'Acme Mart' }, area: { name: 'La Union' } },
+    { id: 's3', name: 'Post C · Lobby', code: 'PC', city: 'San Juan', area_id: 'a1', is_active: true, client_id: 'c1', address: null, province: 'La Union', region: 'Region I', guards_required: 2, notes: null, latitude: null, longitude: null, geofence_radius_m: 150, pay_rule_id: 'pr-std', duty_hours: 12, first_shift_start: '06:00:00', client: { name: 'Acme Mart' }, area: { name: 'La Union' } },
   ],
   pay_rules: [
     { id: 'pr-std', client_id: null, name: 'Standard', is_default: true, regular_hours: 8, night_diff: 'last_shift', night_diff_hours: 8, days_per_month: 26, notes: null, is_active: true, formulas: [
       { code: 'basic', label: 'Basic pay', formula: 'rate * regular_hours', kind: 'earning', thirteenth: true },
-      { code: 'overtime', label: 'Overtime pay', formula: 'rate * 125% * overtime_hours', kind: 'earning', thirteenth: false },
-      { code: 'night_diff', label: 'Night differential', formula: 'rate * 10% * night_hours', kind: 'earning', thirteenth: false }] },
+      { code: 'overtime', label: 'Overtime pay', formula: 'rate * ot_rate * overtime_hours', kind: 'earning', thirteenth: false },
+      { code: 'night_diff', label: 'Night differential', formula: 'rate * nd_rate * night_hours', kind: 'earning', thirteenth: false },
+      { code: 'holiday', label: 'Holiday premium', formula: 'holiday_premium', kind: 'earning', thirteenth: false },
+      { code: 'rest_day', label: 'Rest day premium', formula: 'restday_premium', kind: 'earning', thirteenth: false }] },
     { id: 'pr-acme', client_id: 'c1', name: 'Acme Mart standard', is_default: true, regular_hours: 8, night_diff: 'last_shift', night_diff_hours: 8, days_per_month: 26, notes: null, is_active: true, formulas: [
       { code: 'basic', label: 'Basic pay', formula: 'rate * regular_hours', kind: 'earning', thirteenth: true },
       { code: 'overtime', label: 'Overtime pay', formula: 'rate * 125% * overtime_hours', kind: 'earning', thirteenth: false },
@@ -82,10 +100,10 @@ const T = {
     { id: 'rt4', site_id: null, client_id: 'c1', effective_from: '2026-01-01', hourly_rate: 80, note: '2026 contract' },
   ],
   employee_assignments: [
-    { id: 'as1', employee_id: 'e1', site_id: 's1', start_date: '2026-01-01', end_date: '2026-03-31', duty_hours: 12, shift_start: '06:00:00', note: null, site: { name: 'Post A · Main Gate' } },
-    { id: 'as2', employee_id: 'e1', site_id: 's2', start_date: '2026-04-01', end_date: '2026-10-31', duty_hours: 12, shift_start: '06:00:00', note: null, site: { name: 'Post B · Warehouse' } },
-    { id: 'as3', employee_id: 'e1', site_id: 's3', start_date: '2026-11-01', end_date: null, duty_hours: 12, shift_start: '06:00:00', note: null, site: { name: 'Post C · Lobby' } },
-    { id: 'as4', employee_id: 'e2', site_id: 's1', start_date: '2023-01-10', end_date: null, duty_hours: 12, shift_start: '18:00:00', note: null, site: { name: 'Post A · Main Gate' } },
+    { id: 'as1', employee_id: 'e1', site_id: 's1', start_date: '2026-01-01', end_date: '2026-03-31', duty_hours: 12, shift_start: '06:00:00', rest_day: null, note: null, site: { name: 'Post A · Main Gate' } },
+    { id: 'as2', employee_id: 'e1', site_id: 's2', start_date: '2026-04-01', end_date: '2026-10-31', duty_hours: 12, shift_start: '06:00:00', rest_day: null, note: null, site: { name: 'Post B · Warehouse' } },
+    { id: 'as3', employee_id: 'e1', site_id: 's3', start_date: '2026-11-01', end_date: null, duty_hours: 12, shift_start: '06:00:00', rest_day: null, note: null, site: { name: 'Post C · Lobby' } },
+    { id: 'as4', employee_id: 'e2', site_id: 's1', start_date: '2023-01-10', end_date: null, duty_hours: 12, shift_start: '18:00:00', rest_day: 0, note: null, site: { name: 'Post A · Main Gate' } },
   ],
   site_staffing: [{ id: 's1', name: 'Post A · Main Gate', code: 'PA', client_id: 'c1', client_name: 'Acme Mart', area_id: 'a1', area_name: 'La Union', city: 'San Fernando', province: 'La Union', guards_required: 3, is_active: true, guards_assigned: 2, supervisors: 1 }],
   site_supervisors: [{ employee_id: 'e1', role: 'detachment_commander' }],
@@ -246,7 +264,7 @@ const RPC = {
   file_client_request: () => ({ id: 'cr9', request_no: 'CR-2026-000009', status: 'received' }),
   cutoff_review: () => cutoffReview,
   cutoff_counted_duties: () => [
-    { employee_id: 'e2', employee_no: 'G-002', site_id: 's1', dates: ['2026-11-03', '2026-11-04', '2026-11-06'], hours: 36 },
+    { employee_id: 'e2', employee_no: 'G-002', site_id: 's1', dates: ['2026-11-01', '2026-11-03', '2026-11-04', '2026-11-06'], hours: 48 },
     { employee_id: 'e9', employee_no: 'G-009', site_id: 's2', dates: ['2026-11-06'], hours: 12 }],
   cutoff_paid_leave: () => [{ employee_id: 'e2', employee_no: 'G-002', day: '2026-11-05', share: 1 }],
   // Bea's duties in November 2026: three that count, one away from the post, one with no time out
@@ -257,17 +275,23 @@ const RPC = {
     { log_id: 'd4', duty_date: '2026-11-07', site_id: 's1', site_name: 'Post A · Main Gate', time_in: '2026-11-07T09:50:00Z', time_out: '2026-11-07T22:00:00Z', hours: 12.17, flags: [], clean: true },
     { log_id: 'd5', duty_date: '2026-11-09', site_id: 's1', site_name: 'Post A · Main Gate', time_in: '2026-11-09T09:58:00Z', time_out: null, hours: null, flags: ['no_time_out'], clean: false },
   ].filter((d) => d.duty_date >= b.p_from && d.duty_date <= b.p_to),
-  // published cutoffs Jan 1 to Oct 31: Dante at Post A then B (the DEMO-0001 example), Bea at Post A with two days missed
+  // published cutoffs Jan 1 to Oct 31 but Sep 16 to 30 (not published yet): Dante at Post A then B (the
+  // DEMO-0001 example), Bea at Post A. From October each cutoff paid its own 13th month: the payout is to Sep 30.
   thirteenth_month_released: () => ({
     cutoffs: Array.from({ length: 20 }, (_, i) => {
       const m = String(Math.floor(i / 2) + 1).padStart(2, '0');
       const last = new Date(Date.UTC(2026, Math.floor(i / 2) + 1, 0)).getUTCDate();
       return i % 2 ? { from: `2026-${m}-16`, to: `2026-${m}-${last}` } : { from: `2026-${m}-01`, to: `2026-${m}-15` };
-    }),
+    }).filter((c) => c.from !== '2026-09-16'),
+    payout: { from: '2026-01-01', to: '2026-09-30' },
     rows: [
       { employee_id: 'e1', site_id: 's1', post: 'Post A · Main Gate', from: '2026-01-01', to: '2026-03-31', basic: 62400, cutoffs: 6 },
-      { employee_id: 'e1', site_id: 's2', post: 'Post B · Warehouse', from: '2026-04-01', to: '2026-10-31', basic: 131040, cutoffs: 14 },
-      { employee_id: 'e2', site_id: 's1', post: 'Post A · Main Gate', from: '2026-01-01', to: '2026-10-31', basic: 206400, cutoffs: 20 },
+      { employee_id: 'e1', site_id: 's2', post: 'Post B · Warehouse', from: '2026-04-01', to: '2026-09-15', basic: 102960, cutoffs: 11 },
+      { employee_id: 'e2', site_id: 's1', post: 'Post A · Main Gate', from: '2026-01-01', to: '2026-09-15', basic: 175440, cutoffs: 17 },
+    ],
+    paid: [
+      { employee_id: 'e1', amount: 1560, basic: 18720, cutoffs: 2, from: '2026-10-01', to: '2026-10-31' },
+      { employee_id: 'e2', amount: 1720, basic: 20640, cutoffs: 2, from: '2026-10-01', to: '2026-10-31' },
     ],
   }),
   decide_duty: () => null,
@@ -509,7 +533,7 @@ await dialog.getByLabel('Mobile number').fill('0917 123 4567');
 await page.getByRole('button', { name: 'Add employee' }).click();
 await page.waitForURL(/\/employees\/new-/);
 const ins = requests.find((r) => r.method === 'POST' && r.path === '/rest/v1/employees');
-check('add employee: the row is sent', ins?.body.employee_no === 'G-010' && ins?.body.first_name === 'Nora' && ins?.body.is_field === true, JSON.stringify(ins?.body));
+check('add employee: the row is sent, a security guard unless HR picks another type', ins?.body.employee_no === 'G-010' && ins?.body.first_name === 'Nora' && ins?.body.is_field === true && ins?.body.employee_type === 'guard', JSON.stringify(ins?.body));
 
 await page.goto(`${BASE}/employees/e2?tab=ids`);
 await page.getByRole('button', { name: 'Show the numbers' }).click();
@@ -645,26 +669,123 @@ await page.getByRole('row', { name: /Acme Mart standard/ }).getByRole('button', 
 const ruleDialog = page.locator('dialog[open]');
 await ruleDialog.getByText('Example: ₱100.00 an hour').waitFor();
 await page.screenshot({ path: `${ROOT}tests/shots/pay-rule.png`, fullPage: true });
-check('pay rules: the example pays the last shift night differential', /Night differential\s*₱1,040\.00/.test(await ruleDialog.innerText()), (await ruleDialog.locator('.callout').innerText()).replace(/\s+/g, ' '));
+check('pay rules: the example pays the last shift night differential', /Night differential\s*₱1,040\.00/.test(await ruleDialog.innerText()), (await ruleDialog.locator('.callout').last().innerText()).replace(/\s+/g, ' '));
+check('pay rules: a rule with no holiday or rest-day line says so', /This rule pays no holiday or rest-day premium/.test(await ruleDialog.innerText()));
+await ruleDialog.getByRole('button', { name: 'Add the two lines' }).click();
+check('pay rules: one click adds them, at the area\'s rates; the example has a regular holiday and two rest days', (await ruleDialog.getByLabel('Line 5 formula').inputValue()) === 'holiday_premium' && (await ruleDialog.getByLabel('Line 6 formula').inputValue()) === 'restday_premium'
+  && /Holiday premium\s*₱1,340\.00/.test(await ruleDialog.innerText()) && /Rest day premium\s*₱832\.00/.test(await ruleDialog.innerText()) && !/This rule pays no holiday/.test(await ruleDialog.innerText()), (await ruleDialog.locator('.callout').last().innerText()).replace(/\s+/g, ' '));
 await ruleDialog.getByLabel('Line 1 formula').fill('rate * regular_hourz');
 check('pay rules: a typo is caught while typing', /Unknown name "regular_hourz"/.test(await ruleDialog.innerText()));
 await ruleDialog.getByRole('button', { name: 'Save the rule' }).click();
 check('pay rules: a rule with a mistake is not saved', /Fix the lines/.test(await ruleDialog.innerText()) && !requests.some((r) => r.method === 'PATCH' && r.path === '/rest/v1/pay_rules'));
 await ruleDialog.getByLabel('Line 1 formula').fill('rate * regular_hours');
 await ruleDialog.getByRole('button', { name: 'Add a line' }).click();
-await ruleDialog.getByLabel('Line 5 code').fill('cola');
-await ruleDialog.getByLabel('Line 5 name').fill('COLA');
-await ruleDialog.getByLabel('Line 5 formula').fill('days * 25');
+await ruleDialog.getByLabel('Line 7 code').fill('cola');
+await ruleDialog.getByLabel('Line 7 name').fill('COLA');
+await ruleDialog.getByLabel('Line 7 formula').fill('days * 25');
 await ruleDialog.getByRole('button', { name: 'Save the rule' }).click();
 await page.waitForTimeout(300);
 const ruleSaved = requests.find((r) => r.method === 'PATCH' && r.path === '/rest/v1/pay_rules');
-check('pay rules: saved with the new line', ruleSaved?.body.formulas.length === 5 && ruleSaved?.body.formulas[4].code === 'cola' && ruleSaved?.body.formulas[0].formula === 'rate * regular_hours' && ruleSaved?.body.night_diff === 'last_shift', JSON.stringify(ruleSaved?.body).slice(0, 160));
+check('pay rules: saved with the new lines', ruleSaved?.body.formulas.length === 7 && ruleSaved?.body.formulas[6].code === 'cola' && ruleSaved?.body.formulas[4].formula === 'holiday_premium' && ruleSaved?.body.formulas[0].formula === 'rate * regular_hours' && ruleSaved?.body.night_diff === 'last_shift', JSON.stringify(ruleSaved?.body).slice(0, 160));
+
+console.log('Pay settings: minimum wages, rates by area, holidays, employee types');
+await page.goto(`${BASE}/settings`);
+await page.getByRole('tab', { name: 'Wages and premiums' }).click();
+const wageRow = page.getByRole('row', { name: /Region I \(Ilocos Region\)/ });
+await wageRow.waitFor();
+check('wages: each region with its minimum wage today, a day and an hour, and the areas in it', /Region I \(Ilocos Region\)\s*La Union\s*₱560\.00\s*₱70\.00\s*Jan 1, 2026\s*RB-I-24/.test(await wageRow.innerText()), (await wageRow.innerText()).replace(/\s+/g, ' '));
+check('wages: a region with no wage yet says so', /Not set/.test(await page.getByRole('row', { name: /NCR/ }).innerText()));
+const addWage = page.locator('form', { hasText: 'Add a minimum wage' });
+await addWage.getByLabel('Region').selectOption({ label: 'Region I (Ilocos Region)' });
+await addWage.getByLabel('From').fill('2027-01-01');
+await addWage.getByLabel('Daily minimum wage (₱)').fill('600');
+await addWage.getByLabel('Wage order').fill('RB-I-25');
+await addWage.getByRole('button', { name: 'Add the wage' }).click();
+await page.waitForTimeout(300);
+const wageAdded = requests.find((r) => r.method === 'POST' && r.path === '/rest/v1/regional_wages');
+check('wages: payroll adds a wage order from its first day', wageAdded?.body.wage_region_id === 'wr1' && wageAdded?.body.daily_wage === 600 && wageAdded?.body.effective_from === '2027-01-01' && wageAdded?.body.wage_order === 'RB-I-25', JSON.stringify(wageAdded?.body));
+const std = page.getByRole('region', { name: 'Standard' });
+check('rates: the standard table at the Labor Code\'s rates, for every area no other table names', /Every area no other table names/.test(await std.innerText()) && /An ordinary day\s*100%\s*125%/.test(await std.innerText()) && /Rest day\s*130%\s*169%/.test(await std.innerText()) && /Regular holiday\s*200%\s*260%/.test(await std.innerText()) && /Regular holiday on a rest day\s*260%\s*338%/.test(await std.innerText()), (await std.innerText()).replace(/\s+/g, ' '));
+await page.getByRole('button', { name: 'Add a table for some areas' }).click();
+const ptDialog = page.locator('dialog[open]');
+await ptDialog.getByLabel('Name').fill('Baguio contracts');
+await ptDialog.getByLabel('Regular holiday, first 8 hours (%)').fill('250');
+await ptDialog.getByRole('button', { name: 'Save the rates' }).click();
+check('rates: a table for some areas needs its areas', /Pick the areas this table covers/.test(await ptDialog.innerText()));
+await ptDialog.getByLabel('Baguio').check();
+await ptDialog.getByRole('button', { name: 'Save the rates' }).click();
+await page.waitForTimeout(300);
+const ptAdded = requests.find((r) => r.method === 'POST' && r.path === '/rest/v1/premium_rates');
+check('rates: payroll makes a table for the areas it picks', ptAdded?.body.name === 'Baguio contracts' && ptAdded?.body.holiday === 250 && ptAdded?.body.holiday_ot === 260 && ptAdded?.body.overtime === 125 && JSON.stringify(ptAdded?.body.area_ids) === '["a2"]', JSON.stringify(ptAdded?.body));
+const ndForm = page.locator('form', { hasText: 'Night differential and the 13th month' });
+check('pay settings: the 13th month in each cutoff from October, the payout January to September', (await ndForm.getByLabel('Each cutoff pays its own 13th month from').inputValue()) === '10' && /The year's 13th month payout covers January to September/.test(await ndForm.innerText()));
+await ndForm.getByLabel('Night differential (%)').fill('12');
+await ndForm.getByRole('button', { name: 'Save' }).click();
+await page.waitForTimeout(300);
+const ndSaved = requests.filter((r) => r.method === 'PATCH' && r.path === '/rest/v1/pay_settings').at(-1);
+check('pay settings: payroll changes the night differential for every area', ndSaved?.body.night_diff_pct === 12 && ndSaved?.body.thirteenth_cutoff_month === 10, JSON.stringify(ndSaved?.body));
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: `${ROOT}tests/shots/wages-premiums.png`, fullPage: true });
+await page.getByRole('tab', { name: 'Holidays' }).click();
+const holPanel = page.locator('.panel', { hasText: 'Holidays in' }).first();
+await holPanel.getByText('Bonifacio Day').waitFor();
+check('holidays: the year\'s calendar, regular holidays and special days, for every area or some', /All Saints' Day\s*Special day\s*All areas/.test(await holPanel.innerText()) && /Bonifacio Day\s*Regular holiday\s*All areas/.test(await holPanel.innerText()), (await holPanel.innerText()).replace(/\s+/g, ' ').slice(0, 300));
+const holYear = Number(await holPanel.getByLabel('Year').inputValue());
+await holPanel.getByRole('button', { name: `Add the holidays set by law for ${holYear}` }).click();
+await page.waitForTimeout(300);
+const byLaw = requests.filter((r) => r.method === 'POST' && r.path === '/rest/v1/holidays').at(-1);
+const lawDay = (name) => byLaw?.body.find((h) => h.name === name)?.day ?? '';
+check('holidays: the regular holidays and special days set by law, Holy Week and National Heroes Day worked out', byLaw?.body.length === 14 && /on_conflict=day%2Cname|on_conflict=day,name/.test(byLaw.url)
+  && lawDay('Christmas Day') === `${holYear}-12-25` && byLaw.body.find((h) => h.name === 'Ninoy Aquino Day')?.kind === 'special'
+  && new Date(`${lawDay('Good Friday')}T00:00:00Z`).getTime() - new Date(`${lawDay('Maundy Thursday')}T00:00:00Z`).getTime() === 86400000
+  && new Date(`${lawDay('National Heroes Day')}T00:00:00Z`).getUTCDay() === 1 && lawDay('National Heroes Day') >= `${holYear}-08-25`
+  && (holYear !== 2026 || (lawDay('Maundy Thursday') === '2026-04-02' && lawDay('National Heroes Day') === '2026-08-31')), JSON.stringify(byLaw?.body?.slice(0, 4)));
+const addHol = page.locator('form', { hasText: 'Add a holiday' });
+await addHol.getByLabel('Date').fill('2026-10-29');
+await addHol.getByLabel('Name').fill('La Union founding anniversary');
+await addHol.getByLabel('Kind').selectOption('special');
+await addHol.getByLabel('A local holiday, for some areas only').check();
+await addHol.getByLabel('La Union').check();
+await addHol.getByRole('button', { name: 'Add the holiday' }).click();
+await page.waitForTimeout(300);
+const holAdded = requests.filter((r) => r.method === 'POST' && r.path === '/rest/v1/holidays').at(-1);
+check('holidays: a local holiday for the areas picked', holAdded?.body.name === 'La Union founding anniversary' && holAdded?.body.kind === 'special' && holAdded?.body.day === '2026-10-29' && JSON.stringify(holAdded?.body.area_ids) === '["a1"]', JSON.stringify(holAdded?.body));
+await page.getByRole('tab', { name: 'Employee types' }).click();
+const supply = page.getByLabel('Supply allowance amount (₱)');
+await supply.waitFor();
+check('employee types: janitors are paid the region\'s minimum wage and are not security personnel; supervisors get SUP', (await page.getByLabel('Janitor: basic rate').inputValue()) === 'minimum_wage' && !(await page.getByLabel('Janitor: security personnel').isChecked())
+  && (await page.getByLabel('Security guard: security personnel').isChecked()) && (await page.getByLabel('Supervisory allowance (SUP) amount (₱)').inputValue()) === '50');
+await supply.fill('300');
+await supply.blur();
+await page.waitForTimeout(300);
+await page.getByLabel('Supply allowance paid').selectOption('cutoff');
+await page.waitForTimeout(300);
+const allowPatches = requests.filter((r) => r.method === 'PATCH' && r.path === '/rest/v1/type_allowances');
+check('employee types: payroll sets the supply allowance, a peso amount a duty or once a cutoff', allowPatches.some((r) => r.body.amount === 300 && /id=eq\.ta2/.test(r.url)) && allowPatches.some((r) => r.body.per === 'cutoff' && /id=eq\.ta2/.test(r.url)), JSON.stringify(allowPatches.map((r) => r.body)));
+await page.screenshot({ path: `${ROOT}tests/shots/employee-types.png`, fullPage: true });
+const sideways = () => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+check('employee types: the wide table scrolls inside its panel, not the page', !(await sideways()));
+await page.setViewportSize({ width: 390, height: 860 });
+check('employee types, phone: no sideways scroll', !(await sideways()));
+await page.getByRole('tab', { name: 'Wages and premiums' }).click();
+await page.getByRole('region', { name: 'Standard' }).waitFor();
+check('wages and premiums, phone: no sideways scroll', !(await sideways()));
+await page.getByRole('tab', { name: 'Holidays' }).click();
+await page.getByText('Bonifacio Day').first().waitFor();
+check('holidays, phone: no sideways scroll', !(await sideways()));
+await page.setViewportSize({ width: 1280, height: 860 });
+await page.getByRole('tab', { name: 'Areas' }).click();
+await page.getByLabel('Baguio minimum wage region').selectOption({ label: 'NCR (National Capital Region)' });
+await page.waitForTimeout(300);
+const areaPatch = requests.filter((r) => r.method === 'PATCH' && r.path === '/rest/v1/areas').at(-1);
+check('areas: operations gives an area its minimum wage region', areaPatch?.body.wage_region_id === 'wr2' && areaPatch?.body.region === 'NCR (National Capital Region)' && /id=eq\.a2/.test(areaPatch?.url), JSON.stringify(areaPatch?.body));
 
 await page.goto(`${BASE}/posts/s1`);
 const payPanel = page.locator('.panel', { hasText: 'Pay at this post' });
 await payPanel.getByText('₱100.00').first().waitFor();
 await payPanel.screenshot({ path: `${ROOT}tests/shots/post-pay.png` });
 check('post pay: the rule, shifts and rate are shown', /Acme Mart standard|client's default/i.test(await payPanel.innerText()) && /6:00 PM to 6:00 AM \(night differential\)/.test(await payPanel.innerText()), (await payPanel.innerText()).slice(0, 200));
+check('post pay: the minimum wage of its region, from its area', /Minimum wage region: Region I \(Ilocos Region\), ₱560\.00 a day from Jan 1, 2026 \(RB-I-24\)\. From its area\./.test((await payPanel.innerText()).replace(/\s+/g, ' ')), (await payPanel.innerText()).replace(/\s+/g, ' ').slice(-220));
 await payPanel.getByLabel('New rate from').fill('2027-01-01');
 await payPanel.getByLabel('Hourly rate (₱)').fill('110');
 await payPanel.getByRole('button', { name: 'Add the rate' }).click();
@@ -678,61 +799,77 @@ check('post pay: payroll picks the post\'s rule', rpcCalls('set_site_pay_rule')[
 await page.goto(`${BASE}/employees/e1?tab=deployment`);
 const history = page.locator('.panel', { hasText: 'Assignment history' });
 await history.getByText('Post C · Lobby').waitFor();
-check('assignment history: each stretch at a post is listed', (await history.locator('tbody tr').count()) === 3 && (await history.getByText('Now').count()) === 1);
+check('assignment history: each stretch at a post is listed, with its rest day', (await history.locator('tbody tr').count()) === 3 && (await history.getByText('Now').count()) === 1 && (await history.getByText('None set').count()) === 3);
+await history.getByRole('row', { name: /Post C · Lobby/ }).getByRole('button', { name: 'Edit' }).click();
+await page.locator('dialog[open]').getByLabel('Rest day').selectOption({ label: 'Sunday' });
+await page.locator('dialog[open]').getByRole('button', { name: 'Save' }).click();
+await page.waitForTimeout(300);
+const restSaved = requests.filter((r) => r.method === 'PATCH' && r.path === '/rest/v1/employee_assignments').at(-1);
+check('assignment history: the rest day is set on the assignment (0 is Sunday)', restSaved?.body.rest_day === 0 && /id=eq\.as3/.test(restSaved?.url), JSON.stringify(restSaved?.body));
 
 await page.goto(`${BASE}/payroll/13th-month`);
 const danteBars = page.getByRole('button', { name: /^Dante Cruz, / });
 await danteBars.first().waitFor();
 check('13th month: the timeline opens first', (await page.getByRole('tab', { name: 'Timeline' }).getAttribute('aria-selected')) === 'true');
 const barNames = await danteBars.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
-check('13th month timeline: a bar for each stretch, named with its post, dates, where it comes from and its share', barNames.length === 3
+check('13th month timeline: a bar for each stretch, named with its post, dates, where it comes from and its share', barNames.length === 4
   && /^Dante Cruz, Post A · Main Gate, Jan 1, 2026 to Mar 31, 2026, released by 6 published cutoffs, 13th month ₱5,200\.00$/.test(barNames[0])
-  && /Post B · Warehouse, Apr 1, 2026 to Oct 31, 2026, released by 14 published cutoffs, 13th month ₱10,920\.00$/.test(barNames[1])
-  && /Post C · Lobby, Nov 1, 2026 to Dec 31, 2026, projected, 52 duty days at ₱150\.00 an hour, 13th month ₱5,200\.00$/.test(barNames[2]), barNames.join(' | '));
-check('13th month timeline: projected days look different from released pay, with a key', (await page.locator('.tl-bar.is-projected').count()) === 2 && (await page.locator('.tl-key', { hasText: 'Projected' }).count()) === 1 && (await page.locator('.tl-key', { hasText: 'Released' }).count()) === 1);
+  && /Post B · Warehouse, Apr 1, 2026 to Sep 15, 2026, released by 11 published cutoffs, 13th month ₱8,580\.00$/.test(barNames[1])
+  && /Post B · Warehouse, Sep 16, 2026 to Sep 30, 2026, projected, 13 duty days at ₱90\.00 an hour, 13th month ₱780\.00$/.test(barNames[2])
+  && /^Dante Cruz, Oct 1, 2026 to Oct 31, 2026, paid with 2 published cutoffs, not in the payout, 13th month ₱1,560\.00$/.test(barNames[3]), barNames.join(' | '));
+check('13th month timeline: projected days and what cutoffs paid look different from released pay, with a key', (await page.locator('.tl-bar.is-projected').count()) === 2 && (await page.locator('.tl-bar.is-cutoff').count()) === 2
+  && (await page.locator('.tl-key', { hasText: 'Projected' }).count()) === 1 && (await page.locator('.tl-key', { hasText: 'Released' }).count()) === 1 && (await page.locator('.tl-key', { hasText: 'Paid with each cutoff' }).count()) === 1);
+await page.locator('.tl').screenshot({ path: `${ROOT}tests/shots/13th-month-timeline.png` });
 const tiles13 = (await page.locator('.tiles').innerText()).replace(/\s+/g, ' ');
-check('13th month: what published payroll released, and what is projected, apart, with their days', /From released payroll ₱33,320\.00 20 published cutoffs, Jan 1 to Oct 31/i.test(tiles13) && /Projected ₱8,666\.67 Nov 1 to Dec 31, not paid yet/i.test(tiles13) && /₱41,986\.67/.test(tiles13), tiles13);
+check('13th month: from October each cutoff pays its own; the payout is January to September, released and projected apart', /From released payroll ₱28,400\.00 19 published cutoffs, Jan 1 to Oct 31/i.test(tiles13) && /Projected ₱1,646\.67 Sep 16 to Sep 30, not paid yet/i.test(tiles13)
+  && /Payout, 2026 ₱30,046\.67/i.test(tiles13) && /Paid with each cutoff ₱3,280\.00 From Oct 1, not in the payout/i.test(tiles13), tiles13);
+check('13th month: the page says so', /From Oct 1, each cutoff pays its own share with the pay; the payout covers Jan 1 to Sep 30/.test(await page.locator('.page-head').innerText()));
 const barText = await danteBars.evaluateAll((els) => els.map((e) => e.innerText.replace(/\s+/g, ' ').trim()));
 const danteTotal = await page.locator('.tl-row', { hasText: 'Dante Cruz' }).locator('.tl-line > .tl-amount').innerText();
-check('13th month timeline: each bar shows its pro-rated 13th month, the total at the right', barText[0].startsWith('₱5,200.00') && barText[1].startsWith('₱10,920.00') && /₱(5,200\.00|5\.2K)/.test(barText[2]) && /₱21,320\.00/.test(danteTotal), `${barText.join(' | ')} = ${danteTotal}`);
+// a stretch too short for its figure (half a month, one month) shows a compact one or none: its name and tooltip have it
+check('13th month timeline: each bar shows its pro-rated 13th month, the payout at the right', barText[0].startsWith('₱5,200.00') && barText[1].startsWith('₱8,580.00') && /^(₱1,560\.00.*|₱1\.6K|)$/.test(barText[3]) && /₱14,560\.00/.test(danteTotal), `${barText.join(' | ')} = ${danteTotal}`);
 const barGeometry = await page.evaluate(() => {
   const bars = [...document.querySelectorAll('.tl-bar')].filter((b) => b.getAttribute('aria-label').startsWith('Dante Cruz'));
   const t = bars[0].parentElement.getBoundingClientRect();
   return bars.map((b) => { const r = b.getBoundingClientRect(); return [(r.left - t.left) / t.width, (r.right - t.left) / t.width]; });
 });
-check('13th month timeline: each bar sits on the year by its dates (April 1 to October 31)', Math.abs(barGeometry[1][0] - 90 / 365) < 0.01 && Math.abs(barGeometry[1][1] - 304 / 365) < 0.01, JSON.stringify(barGeometry));
+check('13th month timeline: each bar sits on the year by its dates (April 1 to September 15)', Math.abs(barGeometry[1][0] - 90 / 365) < 0.01 && Math.abs(barGeometry[1][1] - 258 / 365) < 0.01, JSON.stringify(barGeometry));
 await danteBars.nth(1).hover();
 const tipText = await page.locator('.tl-tip').innerText();
-check('13th month timeline: pointing at a bar shows its share and where it comes from', /₱10,920\.00/.test(tipText) && /Post B · Warehouse/.test(tipText) && /Released by 14 published cutoffs · basic pay ₱131,040\.00/.test(tipText), tipText.replace(/\s+/g, ' '));
-await page.getByRole('group', { name: 'Posts' }).getByRole('button', { name: 'Post C · Lobby' }).click();
-check('13th month timeline: the legend picks out one post', (await page.locator('.tl-bar.is-picked').count()) === 1 && (await page.locator('.tl-bar.is-dim').count()) === 4);
+check('13th month timeline: pointing at a bar shows its share and where it comes from', /₱8,580\.00/.test(tipText) && /Post B · Warehouse/.test(tipText) && /Released by 11 published cutoffs · basic pay ₱102,960\.00/.test(tipText), tipText.replace(/\s+/g, ' '));
+await danteBars.nth(3).hover();
+check('13th month timeline: and for what the cutoffs paid, that it is not in the payout', /Paid with 2 published cutoffs, not in the payout · basic pay ₱18,720\.00/.test(await page.locator('.tl-tip').innerText()), (await page.locator('.tl-tip').innerText()).replace(/\s+/g, ' '));
+await page.getByRole('group', { name: 'Posts' }).getByRole('button', { name: 'Post B · Warehouse' }).click();
+check('13th month timeline: the legend picks out one post', (await page.locator('.tl-bar.is-picked').count()) === 2 && (await page.locator('.tl-bar.is-dim').count()) === 5);
 await page.locator('.tl-row', { hasText: 'Dante Cruz' }).getByRole('button', { name: 'How' }).click();
-check('13th month timeline: "How" opens the working under the row', /₱21,320\.00/.test(await page.locator('.tl-more').innerText()));
+check('13th month timeline: "How" opens the working under the row, the payout and the year so far', /₱14,560\.00/.test(await page.locator('.tl-more').innerText()) && /The year so far[\s\S]*₱16,120\.00/.test(await page.locator('.tl-more').innerText()));
 await page.locator('.tl-row', { hasText: 'Dante Cruz' }).getByRole('button', { name: 'Hide' }).click();
 check('13th month timeline: "Hide" closes it', (await page.locator('.tl-more').count()) === 0);
 await page.getByRole('tab', { name: 'List' }).click();
 check('13th month: the list view is a tab away, and stays on reload', page.url().includes('view=list'));
 const dante = page.getByRole('row', { name: /Dante Cruz/ });
 await dante.waitFor();
-check('13th month: pro-rated at each post and added up (the DEMO-0001 example)', /₱21,320\.00/.test(await dante.innerText()), (await dante.innerText()).replace(/\s+/g, ' '));
+check('13th month: pro-rated at each post and added up, with what cutoffs paid beside it (the DEMO-0001 example)', /₱14,560\.00/.test(await dante.innerText()) && /₱1,560\.00/.test(await dante.innerText()), (await dante.innerText()).replace(/\s+/g, ' '));
 await dante.getByRole('button', { name: 'How' }).click();
-const how = await page.locator('td[colspan="6"]').innerText();
-check('13th month: the breakdown shows each post, released or projected, and its share', /₱5,200\.00/.test(how) && /₱10,920\.00/.test(how) && /₱150\.00/.test(how) && /₱62,400\.00/.test(how) && /Released\s*6 published cutoffs/.test(how) && /Projected\s*52 duty days at ₱150\.00 an hour/.test(how), how.replace(/\s+/g, ' ').slice(0, 400));
+const how = await page.locator('td[colspan="7"]').innerText();
+check('13th month: the breakdown shows each post, released, projected or paid with the cutoffs, and its share', /₱5,200\.00/.test(how) && /₱8,580\.00/.test(how) && /₱90\.00/.test(how) && /₱62,400\.00/.test(how) && /Released\s*6 published cutoffs/.test(how) && /Projected\s*13 duty days at ₱90\.00 an hour/.test(how)
+  && /Paid\s*with 2 published cutoffs, not in the payout/.test(how) && /₱16,120\.00/.test(how), how.replace(/\s+/g, ' ').slice(0, 500));
 await page.getByRole('button', { name: 'Create the payout cutoff' }).click();
 const payoutDialog = page.locator('dialog[open]');
-const includeProjected = payoutDialog.getByRole('checkbox', { name: /Include the projected days \(Nov 1, 2026 to Dec 31, 2026\)/ });
+const includeProjected = payoutDialog.getByRole('checkbox', { name: /Include the projected days \(Sep 16, 2026 to Sep 30, 2026\)/ });
 check('13th month payout: the projected days are included unless payroll leaves them out', await includeProjected.isChecked());
+check('13th month payout: it pays January to September, and the cutoffs from October pay theirs', /It pays January to Sep 30, 2026, and any later cutoff published without its own 13th month\. The cutoffs from Oct 1, 2026 pay theirs with the pay\./.test((await payoutDialog.innerText()).replace(/\s+/g, ' ')));
 await includeProjected.uncheck();
-check('13th month payout: left out, only what published cutoffs released is paid', /₱33,320\.00 in all/.test(await payoutDialog.innerText()), (await payoutDialog.innerText()).replace(/\s+/g, ' ').slice(0, 200));
+check('13th month payout: left out, only what published cutoffs released is paid', /₱28,400\.00 in all/.test(await payoutDialog.innerText()), (await payoutDialog.innerText()).replace(/\s+/g, ' ').slice(0, 200));
 await includeProjected.check();
 await page.getByRole('button', { name: 'Create the payout', exact: true }).click();
 await page.waitForURL(/\/payroll\/new-/);
 const payout = rpcCalls('import_payslips').at(-1)?.body;
-check('13th month: the payout cutoff gets a 13th month line for each employee', payout?.p_rows.some((r) => r.employee_no === 'G-001' && r['earning: 13th month pay'] === 21320) && payout?.p_rows.some((r) => r.employee_no === 'G-002'), JSON.stringify(payout?.p_rows?.[0]));
+check('13th month: the payout cutoff gets a 13th month line for each employee, January to September', payout?.p_rows.some((r) => r.employee_no === 'G-001' && r['earning: 13th month pay'] === 14560) && payout?.p_rows.some((r) => r.employee_no === 'G-002' && r['earning: 13th month pay'] === 15486.67), JSON.stringify(payout?.p_rows));
 const payoutPeriod = requests.find((r) => r.method === 'POST' && r.path === '/rest/v1/payroll_periods' && r.body.label === '13th month pay 2026');
 check('13th month: the payout is due by 24 December, as a 13th month cutoff', payoutPeriod?.body.pay_date === '2026-12-24' && payoutPeriod?.body.period_start === '2026-01-01' && payoutPeriod?.body.kind === 'thirteenth_month');
 const danteLine = payout?.p_rows.find((r) => r.employee_no === 'G-001');
-check('13th month: each payslip says which part was released and which projected', /Post A · Main Gate, Jan 1, 2026 to Mar 31, 2026 \(released\): ₱5,200\.00/.test(danteLine?.remarks) && /Post C · Lobby, Nov 1, 2026 to Dec 31, 2026 \(projected\): ₱5,200\.00/.test(danteLine?.remarks), danteLine?.remarks);
+check('13th month: each payslip says which part was released and which projected, and leaves out what cutoffs paid', /Post A · Main Gate, Jan 1, 2026 to Mar 31, 2026 \(released\): ₱5,200\.00/.test(danteLine?.remarks) && /Post B · Warehouse, Sep 16, 2026 to Sep 30, 2026 \(projected\): ₱780\.00/.test(danteLine?.remarks) && !/With each cutoff/.test(danteLine?.remarks), danteLine?.remarks);
 
 await page.goto(`${BASE}/payroll/p1`);
 const tio = page.getByLabel('Time in and out');
@@ -751,20 +888,25 @@ await work.getByText('Payslips ready').waitFor();
 await work.getByText('from the time in and out').waitFor();
 await page.screenshot({ path: `${ROOT}tests/shots/work-out-pay.png` });
 check('work out pay: it starts from the time in and out, without asking', rpcCalls('cutoff_counted_duties').some((r) => r.body.p_period_id === 'p1') && rpcCalls('cutoff_paid_leave').some((r) => r.body.p_period_id === 'p1'));
-check('work out pay: the duties that count and approved paid leave', /3 duties that count, and 1 day of approved paid leave, for 2 assignments at 2 posts/.test(await work.innerText()), (await work.locator('h3 + p').first().innerText()).replace(/\s+/g, ' '));
+check('work out pay: the duties that count and approved paid leave', /4 duties that count, and 1 day of approved paid leave, for 2 assignments at 2 posts/.test(await work.innerText()), (await work.locator('h3 + p').first().innerText()).replace(/\s+/g, ' '));
+check('work out pay: the holidays from the calendar and the guard\'s rest day (All Saints\' Day was her Sunday)', /Of the duties, 1 fell on a holiday and 1 on the guard's rest day\./.test(await work.innerText()));
+check('work out pay: a rule with no premium lines is pointed out before saving', /Acme Mart standard has no holiday or rest-day premium line, so 1 duty on holidays and rest days is paid as ordinary days/.test(await work.innerText()));
+check('work out pay: from October each payslip pays its 13th month', /From October, each payslip pays a twelfth of its basic pay as 13th month pay/.test(await work.innerText()));
 check('work out pay: a payslip for whoever was on duty; an assigned guard with no duty gets none', /Payslips ready\s*1\b/i.test(await work.innerText()) && /1 assigned employee has no duty and no paid leave in this cutoff, so no payslip: Dante Cruz/.test(await work.innerText()), (await work.locator('.tiles').innerText()).replace(/\s+/g, ' '));
 check('work out pay: duties at a post with no assignment are pointed out', /G-009: 1 duty at a post they have no assignment for/.test(await work.innerText()));
 const logsDownload = page.waitForEvent('download');
 await work.getByRole('button', { name: 'Download the attendance sheet' }).click();
 const logsCsv = readFileSync(await (await logsDownload).path(), 'utf8');
-check('work out pay: the days come from the duties that count, per assignment, with paid leave', logsCsv.replace(/^\uFEFF/, '').startsWith('employee_no,name,post_code,post,from,to,days,leave_days,duty_hours,shift_start') && logsCsv.includes('G-002,Bea Lim,PA,Post A · Main Gate,2026-11-01,2026-11-15,3,1,12,18:00') && logsCsv.includes('G-001,Dante Cruz,PC,Post C · Lobby,2026-11-01,2026-11-15,0,0,12,06:00'), logsCsv.split('\n').slice(0, 3).join(' | '));
+check('work out pay: the days come from the duties that count, per assignment, with paid leave and the duties on rest days and holidays', logsCsv.replace(/^\uFEFF/, '').startsWith('employee_no,name,post_code,post,from,to,days,leave_days,duty_hours,shift_start,rest_days,special_days,special_rest_days,holiday_days,holiday_rest_days')
+  && logsCsv.includes('G-002,Bea Lim,PA,Post A · Main Gate,2026-11-01,2026-11-15,4,1,12,18:00,0,0,1,0,0') && logsCsv.includes('G-001,Dante Cruz,PC,Post C · Lobby,2026-11-01,2026-11-15,0,0,12,06:00'), logsCsv.split('\n').slice(0, 3).join(' | '));
 const beaRow = await work.getByRole('row', { name: /Bea Lim/ }).innerText();
 check('work out pay: approved leave is paid at the post rate for the rule\'s regular hours', /Paid leave/i.test(await work.locator('thead').innerText()) && /₱800\.00/.test(beaRow), beaRow.replace(/\s+/g, ' '));
 await work.getByRole('button', { name: 'Save 1 payslip' }).click();
 await work.getByText('payslips added').waitFor();
 const fromLogs = rpcCalls('import_payslips').at(-1)?.body.p_rows?.[0];
-check('work out pay: saved with the duties, the leave, the basic pay for the 13th month and the post', fromLogs?.employee_no === 'G-002' && fromLogs.days_worked === 4 && fromLogs.basic_pay === 2400 && fromLogs['earning: Paid leave'] === 800 && fromLogs.thirteenth_basic === 3200
-  && fromLogs.posts_detail?.[0]?.site_id === 's1' && fromLogs.posts_detail[0].days === 3 && fromLogs.posts_detail[0].leave_days === 1 && fromLogs.remarks === 'Post A · Main Gate: 3 duties of 12 hours and 1 day of paid leave at ₱100.00 an hour', JSON.stringify(fromLogs));
+check('work out pay: saved with the duties, the leave, the basic pay for the 13th month and the post', fromLogs?.employee_no === 'G-002' && fromLogs.days_worked === 5 && fromLogs.basic_pay === 3200 && fromLogs['earning: Paid leave'] === 800 && fromLogs.thirteenth_basic === 4000
+  && fromLogs.posts_detail?.[0]?.site_id === 's1' && fromLogs.posts_detail[0].days === 4 && fromLogs.posts_detail[0].leave_days === 1 && fromLogs.remarks === 'Post A · Main Gate: 4 duties of 12 hours (1 on a holiday, 1 on a rest day) and 1 day of paid leave at ₱100.00 an hour', JSON.stringify(fromLogs));
+check('work out pay: November pays its 13th month on the payslip, a twelfth of the basic pay and leave, kept with the stretch', fromLogs?.['earning: 13th month pay'] === 333.33 && fromLogs.posts_detail[0].thirteenth === 333.33, JSON.stringify(fromLogs));
 await work.getByRole('button', { name: 'Use the schedule instead' }).click();
 await work.getByText('From the schedule, not the time in and out').waitFor();
 check('work out pay: the schedule is the deliberate fallback, and says it is not attendance', /each assignment gets its rule's duty days, whether or not they were worked/.test(await work.innerText()) && /Payslips ready\s*2\b/i.test(await work.innerText()));
@@ -783,6 +925,17 @@ await work.getByRole('button', { name: 'Save 1 payslip' }).click();
 await work.getByText('payslips added').waitFor();
 const computed = rpcCalls('import_payslips').at(-1)?.body.p_rows;
 check('work out pay: an edited sheet works too; the last shift earns night differential, at the post rate and the client rule', computed?.length === 1 && computed[0].employee_no === 'G-002' && computed[0].basic_pay === 8000 && computed[0].overtime_pay === 5000 && computed[0].night_diff_pay === 800 && computed[0].night_diff_hours === 80 && computed[0].allowances === 250 && computed[0].thirteenth_basic === 8000, JSON.stringify(computed?.[0]));
+// the supervisor at the Lobby (the Standard rule: premiums at the area's table), with a holiday and two rest days in the sheet
+const premiumSheet = `${RUN}attendance-premiums.csv`;
+writeFileSync(premiumSheet, 'Employee number,Post code,Post,From,To,Days,Duty hours,Shift start,Holiday days,Rest days\nG-001,PC,Post C · Lobby,2026-11-01,2026-11-15,10,12,18:00,1,2\n');
+await work.getByLabel('Upload the filled sheet (CSV)').setInputFiles(premiumSheet);
+await work.getByText('1 row read').waitFor();
+await work.getByRole('button', { name: 'Save 1 payslip' }).click();
+await work.getByText('payslips added').waitFor();
+const prem = rpcCalls('import_payslips').at(-1)?.body.p_rows?.[0];
+check('work out pay: a holiday and rest days earn the area\'s rates; the supervisor gets SUP for each duty; the 13th month from October', prem?.employee_no === 'G-001' && prem.basic_pay === 12000 && prem.overtime_pay === 7500 && prem.night_diff_pay === 1200
+  && prem.holiday_pay === 2010 && prem['earning: Rest day premium'] === 1248 && prem['earning: Supervisory allowance (SUP)'] === 500 && prem['earning: 13th month pay'] === 1000 && prem.thirteenth_basic === 12000
+  && prem.remarks === 'Post C · Lobby: 10 duties of 12 hours (1 on a holiday, 2 on rest days) at ₱150.00 an hour', JSON.stringify(prem));
 await work.getByRole('button', { name: 'Done' }).click();
 
 console.log('Reports');
@@ -1104,7 +1257,7 @@ const tourSrc = await page.locator('.video iframe').getAttribute('src');
 check('guide: playing loads the video from YouTube, without cookies', /^https:\/\/www\.youtube-nocookie\.com\/embed\/lytYE9LJOAk\?/.test(tourSrc ?? '') && /start=0\b/.test(tourSrc), tourSrc);
 await page.locator('.chapters button', { hasText: 'Payroll' }).click();
 check('guide: a chapter starts the video at its time (Payroll at 2:44)', /start=164\b/.test((await page.locator('.video iframe').getAttribute('src')) ?? ''));
-const guideTabs = { start: 4, hr: 22, payroll: 10, client: 7, app: 14, website: 3 };
+const guideTabs = { start: 4, hr: 22, payroll: 11, client: 7, app: 14, website: 3 };
 let guideText = '';
 for (const [tab, topics] of Object.entries(guideTabs)) {
   await page.goto(`${BASE}/guide?tab=${tab}`);

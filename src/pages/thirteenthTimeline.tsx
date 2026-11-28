@@ -12,7 +12,8 @@ import { roundTo, type ThirteenthPiece, type ThirteenthRow } from '../lib/pay';
  * documented blue one step darker so its white label reads at 5.4:1). Posts are given colours in
  * name order over the whole year, so searching never repaints a post. Past six posts the bars share
  * one blue and the legend picks a post out instead. A stretch that cannot be worked out yet wears
- * the status red with a mark and says why.
+ * the status red with a mark and says why. The 13th month cutoffs paid with their own pay (from
+ * October) is not a post and not part of the payout: it wears a neutral slate, dotted.
  */
 type Slot = { fill: string; ink: string };
 const SLOTS: Slot[] = [
@@ -24,6 +25,7 @@ const SLOTS: Slot[] = [
   { fill: '#008300', ink: '#ffffff' },
 ];
 const PROBLEM: Slot = { fill: '#d03b3b', ink: '#ffffff' };
+const IN_CUTOFF: Slot = { fill: '#8a97a8', ink: '#0d1a2b' };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAY = 86400000;
 const utc = (d: string) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
@@ -31,7 +33,7 @@ const utc = (d: string) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7))
 /** Each post of the year with its colour, or one shared colour past six posts. */
 export function postColours(rows: ThirteenthRow[]): { posts: { id: string; name: string; slot: Slot }[]; shared: boolean } {
   const names = new Map<string, string>();
-  for (const r of rows) for (const p of r.pieces) if (!names.has(p.site_id)) names.set(p.site_id, p.post);
+  for (const r of rows) for (const p of r.pieces) if (p.kind !== 'in_cutoff' && !names.has(p.site_id)) names.set(p.site_id, p.post);
   const sorted = [...names.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const shared = sorted.length > SLOTS.length;
   return { shared, posts: sorted.map(([id, name], i) => ({ id, name, slot: shared ? SLOTS[0] : SLOTS[i] })) };
@@ -65,7 +67,7 @@ function labelFor(p: ThirteenthPiece, px: number): { amount: string; post: strin
   for (const amount of amounts) {
     const a = textWidth(amount, 700);
     if (a > room) continue;
-    for (const post of [p.post, shortName(p.post)]) {
+    for (const post of p.kind === 'in_cutoff' ? [p.post.toLowerCase(), 'paid'] : [p.post, shortName(p.post)]) {
       if (a + 6 + textWidth(`· ${post}`, 520) <= room) return { amount, post, tight: false };
     }
     return { amount, post: '', tight: false };
@@ -81,6 +83,7 @@ function labelFor(p: ThirteenthPiece, px: number): { amount: string; post: strin
 function describe(r: ThirteenthRow, p: ThirteenthPiece): string {
   const when = `${fmtDate(p.from)} to ${fmtDate(p.to)}`;
   if (p.problem) return `${r.person.name}, ${p.post}, ${when}: not worked out yet. ${p.problem}.`;
+  if (p.kind === 'in_cutoff') return `${r.person.name}, ${when}, paid with ${p.cutoffs} published ${p.cutoffs === 1 ? 'cutoff' : 'cutoffs'}, not in the payout, 13th month ${fmtMoney(p.share)}`;
   const source = p.kind === 'released'
     ? `released by ${p.cutoffs} published ${p.cutoffs === 1 ? 'cutoff' : 'cutoffs'}`
     : `projected, ${roundTo(p.days, 2)} duty days${p.rate === null ? '' : ` at ${fmtMoney(p.rate)} an hour`}`;
@@ -111,6 +114,7 @@ export function ThirteenthTimeline({ year, rows, allRows, open, onToggle, render
   const [trackPx, setTrackPx] = useState(0);
   const hasProblems = rows.some((r) => r.problems.length);
   const hasProjected = rows.some((r) => r.pieces.some((p) => p.kind === 'projected'));
+  const hasInCutoff = rows.some((r) => r.pieces.some((p) => p.kind === 'in_cutoff'));
 
   useLayoutEffect(() => {
     const el = axisRef.current;
@@ -168,7 +172,7 @@ export function ThirteenthTimeline({ year, rows, allRows, open, onToggle, render
       <figcaption className="tl-head">
         <div>
           <h2 id="tl-title">Where each employee worked in {year}</h2>
-          <p className="muted small">Each bar is a stretch at one post, marked with its 13th month: solid for basic pay that published cutoffs released, outlined and striped for days not paid yet, projected from the assignment. The total for the year is at the right. Point at a bar for its dates, or open "How" for the working.</p>
+          <p className="muted small">Each bar is a stretch at one post, marked with its 13th month: solid for basic pay that published cutoffs released, outlined and striped for days not paid yet, projected from the assignment{hasInCutoff ? ', and slate for what cutoffs already paid with their own pay, which the payout leaves out' : ''}. The payout is at the right. Point at a bar for its dates, or open "How" for the working.</p>
         </div>
         <div className="tl-legend" role="group" aria-label={shared ? 'Pick out a post' : 'Posts'}>
           {posts.map((p) => (
@@ -186,6 +190,7 @@ export function ThirteenthTimeline({ year, rows, allRows, open, onToggle, render
           ))}
           <span className="tl-key is-static"><span className="tl-swatch tl-swatch--released" aria-hidden="true" />Released</span>
           {hasProjected && <span className="tl-key is-static"><span className="tl-swatch tl-swatch--projected" aria-hidden="true" />Projected</span>}
+          {hasInCutoff && <span className="tl-key is-static"><span className="tl-swatch tl-swatch--cutoff" aria-hidden="true" />Paid with each cutoff</span>}
           {hasProblems && <span className="tl-key is-static"><span className="tl-swatch tl-swatch--problem" aria-hidden="true">!</span>Needs a rate or rule</span>}
           {todayPct !== null && <span className="tl-key is-static"><span className="tl-swatch tl-swatch--today" aria-hidden="true" />Today</span>}
         </div>
@@ -200,7 +205,7 @@ export function ThirteenthTimeline({ year, rows, allRows, open, onToggle, render
               ))}
               {todayPct !== null && <span className="tl-today" style={{ left: `${todayPct}%` }} />}
             </div>
-            <span className="label tl-amount">Total</span>
+            <span className="label tl-amount">Payout</span>
             <span />
           </div>
           <ul className="tl-rows">
@@ -215,7 +220,7 @@ export function ThirteenthTimeline({ year, rows, allRows, open, onToggle, render
                     </div>
                     <div className="tl-track">
                       {r.pieces.map((p, i) => {
-                        const slot = p.problem ? PROBLEM : slotOf.get(p.site_id) ?? SLOTS[0];
+                        const slot = p.problem ? PROBLEM : p.kind === 'in_cutoff' ? IN_CUTOFF : slotOf.get(p.site_id) ?? SLOTS[0];
                         const left = pct(p.from);
                         const width = Math.max(pct(p.to) + (100 / days) - left, 0);
                         const px = (width / 100) * trackPx - 2;
@@ -225,7 +230,7 @@ export function ThirteenthTimeline({ year, rows, allRows, open, onToggle, render
                           <button
                             key={`${p.from}-${i}`}
                             type="button"
-                            className={`tl-bar${p.kind === 'projected' ? ' is-projected' : ''}${dim ? ' is-dim' : ''}${picked === p.site_id ? ' is-picked' : ''}`}
+                            className={`tl-bar${p.kind === 'projected' ? ' is-projected' : ''}${p.kind === 'in_cutoff' ? ' is-cutoff' : ''}${dim ? ' is-dim' : ''}${picked === p.site_id ? ' is-picked' : ''}`}
                             style={{ left: `calc(${left}% + 1px)`, width: `calc(${width}% - 2px)`, '--bar': slot.fill, '--bar-ink': slot.ink } as CSSProperties}
                             aria-label={describe(r, p)}
                             aria-expanded={isOpen}
@@ -264,6 +269,8 @@ export function ThirteenthTimeline({ year, rows, allRows, open, onToggle, render
           <span>{fmtDate(tip.piece.from)} to {fmtDate(tip.piece.to)} · {roundTo(tip.piece.months, 2)} {tip.piece.months === 1 ? 'month' : 'months'}</span>
           {tip.piece.problem ? <span className="tl-tip-problem">{tip.piece.problem}</span> : tip.piece.kind === 'released' ? (
             <span>Released by {tip.piece.cutoffs} published {tip.piece.cutoffs === 1 ? 'cutoff' : 'cutoffs'} · basic pay {fmtMoney(tip.piece.basic)}</span>
+          ) : tip.piece.kind === 'in_cutoff' ? (
+            <span>Paid with {tip.piece.cutoffs} published {tip.piece.cutoffs === 1 ? 'cutoff' : 'cutoffs'}, not in the payout · basic pay {fmtMoney(tip.piece.basic)}</span>
           ) : (
             <span>Projected: {roundTo(tip.piece.days, 2)} duty days{tip.piece.rate === null ? '' : ` at ${fmtMoney(tip.piece.rate)} an hour`} · basic pay {fmtMoney(tip.piece.basic)}</span>
           )}

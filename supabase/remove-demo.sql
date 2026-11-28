@@ -1,6 +1,7 @@
 -- Removes everything seed-demo.sql and the demo logins added, and what trying the portal made from
 -- them: the demo applicant if they were hired, a 13th month payout of demo payslips, and cutoffs
--- created since the demo was loaded that have no payslips. Real records are not touched.
+-- created since the demo was loaded that have no payslips; and the pay settings the demo used (its
+-- holidays, its minimum wage, its allowance amounts). Real records are not touched.
 -- The demo super admin (bannuar@ibits.digital) goes too once someone else is super admin, so invite
 -- your own super admin first (Users and roles) and sign in as them; otherwise it stays, with a warning.
 set client_min_messages = warning;
@@ -73,6 +74,11 @@ delete from public.sites where id in ('d0000000-0000-4000-8000-000000000201', 'd
 delete from public.pay_rules where client_id = 'd0000000-0000-4000-8000-000000000101';
 delete from public.clients where id = 'd0000000-0000-4000-8000-000000000101';
 delete from public.areas where id = 'd0000000-0000-4000-8000-000000000001';
+-- the pay settings the demo used: its holidays, its minimum wage for Region I, and the allowance
+-- amounts it set (back to 0, so nothing is paid until payroll sets the real ones)
+delete from public.holidays where name like 'Demo · %';
+delete from public.regional_wages where wage_order = 'Demo wage order';
+update public.type_allowances set amount = 0, note = null where note = 'Demo amount';
 
 -- the demo super admin, once someone else can sign in as super admin
 do $$

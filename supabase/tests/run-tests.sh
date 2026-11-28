@@ -804,6 +804,85 @@ check "and 2027 the rest" "$(t13 2027)" "1 G-002:Post A:1000.00:2027-01-01..2027
 check "HR admins read it; operations, guards and clients do not" "$(as_user "$HR" "select public.thirteenth_month_released(2026) is not null"):$(as_user "$OPS" "select public.thirteenth_month_released(2026)" | grep -c 'Only payroll'):$(as_user "$BEA" "select public.thirteenth_month_released(2026)" | grep -c 'Only payroll'):$(as_user "$CU" "select public.thirteenth_month_released(2026)" | grep -c 'Only payroll')" "t:1:1:1"
 r=$(as_anon "select public.thirteenth_month_released(2026)"); check_has "nor anon" "$r" "permission denied"
 
+echo "== Pay settings: minimum wages, rates by area, holidays, rest days, employee types, the 13th month in each cutoff"
+check "the regions, the standard table at the Labor Code's rates, night differential at 10%, the 13th month in each cutoff from October" \
+  "$(pg "select (select count(*) from public.wage_regions) || ':' || (select concat_ws('/', overtime, rest_day, rest_day_ot, special_day, special_day_ot, special_rest_day, special_rest_day_ot, holiday, holiday_ot, holiday_rest_day, holiday_rest_day_ot) from public.premium_rates where is_default) || ':' || (select night_diff_pct || '/' || thirteenth_cutoff_month from public.pay_settings)")" \
+  "17:125.00/130.00/169.00/130.00/169.00/150.00/195.00/200.00/260.00/260.00/338.00:10.00/10"
+STD_RULE='00000000-0000-4000-8000-0000000000a1'
+std_lines() { pg "select string_agg(l ->> 'formula', ' | ' order by o) from public.pay_rules r, jsonb_array_elements(r.formulas) with ordinality as x(l, o) where r.id = '$STD_RULE'"; }
+check "the Standard rule: overtime at the area's rate, night differential at the setting, the holiday and rest-day premiums" "$(std_lines)" "rate * regular_hours | rate * ot_rate * overtime_hours | rate * nd_rate * night_hours | holiday_premium | restday_premium"
+check "the supervisory and supply allowances are there, at ₱0 until payroll sets them" "$(pg "select string_agg(employee_type || ':' || label || ':' || amount, ', ' order by employee_type) from public.type_allowances")" "janitor:Supply allowance:0.00, supervisor:Supervisory allowance (SUP):0.00"
+# an older database: no employee types, the regions typed as text, the Standard rule as it started
+pg "update public.areas set region = 'Region I' where id = '$AREA'" >/dev/null
+pg "update public.sites set region = 'NCR' where id = '$SITE2'" >/dev/null
+pg "insert into public.employees (employee_no, first_name, last_name, position, is_field) values ('O-001', 'Olive', 'Ocampo', 'Clerk', false)" >/dev/null
+pg "update public.pay_rules set formulas = '[{\"code\": \"basic\", \"label\": \"Basic pay\", \"formula\": \"rate * regular_hours\", \"kind\": \"earning\", \"thirteenth\": true}, {\"code\": \"overtime\", \"label\": \"Overtime pay\", \"formula\": \"rate * 125% * overtime_hours\", \"kind\": \"earning\", \"thirteenth\": false}, {\"code\": \"night_diff\", \"label\": \"Night differential\", \"formula\": \"rate * 10% * night_hours\", \"kind\": \"earning\", \"thirteenth\": false}]' where id = '$STD_RULE'" >/dev/null
+pg "alter table public.employees drop column employee_type cascade; alter table public.areas drop column wage_region_id cascade; alter table public.sites drop column wage_region_id cascade" >/dev/null
+r=$(psql $H -U postgres -v ON_ERROR_STOP=1 -q -f "$(dirname "$0")/../schema.sql" 2>&1 | grep -iv '^NOTICE' || true)
+check "schema.sql brings an older database up to date" "$r" ""
+check "office staff become office staff, commanders supervisors, the rest security guards" "$(pg "select string_agg(employee_no || ':' || employee_type, ',' order by employee_no) from public.employees where employee_no in ('G-001', 'G-002', 'O-001')")" "G-001:supervisor,G-002:guard,O-001:office"
+check "areas and posts get the region typed before; a post keeps its own only where it differs from its area's" "$(pg "select (select w.name from public.areas a join public.wage_regions w on w.id = a.wage_region_id where a.id = '$AREA') || ':' || coalesce((select w.name from public.sites s join public.wage_regions w on w.id = s.wage_region_id where s.id = '$SITE2'), '-') || ':' || coalesce((select wage_region_id::text from public.sites where id = '$SITE1'), '-')")" "Region I (Ilocos Region):NCR (National Capital Region):-"
+check "the Standard rule as it started takes the new lines" "$(std_lines)" "rate * regular_hours | rate * ot_rate * overtime_hours | rate * nd_rate * night_hours | holiday_premium | restday_premium"
+R1=$(pg "select id from public.wage_regions where name = 'Region I (Ilocos Region)'")
+as_user "$PAY" "insert into public.regional_wages (wage_region_id, effective_from, daily_wage, wage_order) values ('$R1', '2026-01-01', 560, 'RB-I-test')" >/dev/null
+r=$(as_user "$OPS" "insert into public.regional_wages (wage_region_id, effective_from, daily_wage) values ('$R1', '2026-06-01', 600)"); check_has "only payroll sets minimum wages" "$r" "row-level security"
+check "staff read the wages; guards and clients do not" "$(as_user "$OPS" "select count(*) from public.regional_wages"):$(as_user "$MGMT" "select count(*) from public.regional_wages"):$(as_user "$BEA" "select count(*) from public.regional_wages"):$(as_user "$CU" "select count(*) from public.regional_wages")" "1:1:0:0"
+r=$(as_anon "select count(*) from public.regional_wages"); check_has "nor anon" "$r" "permission denied"
+r=$(as_user "$PAY" "insert into public.regional_wages (wage_region_id, effective_from, daily_wage) values ('$R1', '2026-01-01', 570)"); check_has "one wage per region per day" "$r" "duplicate key"
+AREA2=$(as_user "$OPS" "insert into public.areas (name) values ('Baguio') returning id")
+T2=$(as_user "$PAY" "insert into public.premium_rates (name, area_ids, holiday, holiday_ot) values ('  La Union contract  ', array['$AREA', '$AREA']::uuid[], 250, 325) returning id")
+check "payroll makes a table for picked areas: the name trimmed, an area counted once" "$(pg "select name || ':' || cardinality(area_ids) || ':' || holiday from public.premium_rates where id = '$T2'")" "La Union contract:1:250.00"
+r=$(as_user "$PAY" "insert into public.premium_rates (name, area_ids) values ('Another', array['$AREA2', '$AREA']::uuid[])"); check_has "an area is in one table at most, and the error names it" "$r" "La Union is already in another table"
+r=$(as_user "$PAY" "insert into public.premium_rates (name, holiday) values ('Low', 90)"); check_has "a rate is 100% or more" "$r" "check constraint"
+r=$(as_user "$PAY" "delete from public.premium_rates where is_default"); check_has "the standard table cannot be deleted" "$r" "cannot be deleted"
+r=$(as_user "$PAY" "update public.premium_rates set is_default = false where is_default"); check_has "and stays the standard" "$r" "stays the standard"
+r=$(as_user "$PAY" "insert into public.premium_rates (name, is_default) values ('Second standard', true)"); check_has "there is one standard table" "$r" "duplicate key"
+check "operations reads the rates but does not change them" "$(as_user "$OPS" "update public.premium_rates set holiday = 300 where id = '$T2' returning id"):$(as_user "$OPS" "select count(*) from public.premium_rates")" ":2"
+as_user "$PAY" "insert into public.holidays (day, name, kind) values ('2026-11-30', ' Bonifacio Day ', 'regular'), ('2026-11-01', 'All Saints'' Day', 'special')" >/dev/null
+as_user "$PAY" "insert into public.holidays (day, name, kind, area_ids) values ('2026-10-29', 'La Union Day', 'special', array['$AREA', '$AREA']::uuid[])" >/dev/null
+check "payroll keeps the calendar: national holidays, and a local one for its areas" "$(pg "select string_agg(name || ':' || kind || ':' || cardinality(area_ids), ', ' order by day) from public.holidays")" "La Union Day:special:1, All Saints' Day:special:0, Bonifacio Day:regular:0"
+r=$(as_user "$PAY" "insert into public.holidays (day, name, kind) values ('2026-11-30', 'Bonifacio Day', 'regular')"); check_has "the same holiday twice on a day is refused" "$r" "duplicate key"
+r=$(as_user "$OPS" "insert into public.holidays (day, name, kind) values ('2026-12-25', 'Christmas Day', 'regular')"); check_has "operations reads the calendar but does not change it" "$r" "row-level security"
+check "guards and clients do not read it" "$(as_user "$BEA" "select count(*) from public.holidays"):$(as_user "$CU" "select count(*) from public.holidays")" "0:0"
+check "operations cannot change the pay settings" "$(as_user "$OPS" "update public.pay_settings set night_diff_pct = 20 where id returning night_diff_pct"):$(pg "select night_diff_pct from public.pay_settings")" ":10.00"
+as_user "$PAY" "update public.pay_settings set night_diff_pct = 12.5 where id" >/dev/null
+check "payroll changes them, and the change is signed" "$(pg "select night_diff_pct || ':' || (updated_by = '$PAY')::text from public.pay_settings")" "12.50:true"
+r=$(as_user "$PAY" "insert into public.pay_settings (id) values (true)"); check_has "there is one row of settings" "$r" "permission denied"
+as_user "$PAY" "update public.pay_settings set night_diff_pct = 10 where id" >/dev/null
+GUARDS=$(pg "select guards_assigned from public.site_staffing where id = '$SITE1'")
+as_user "$HR" "insert into public.employees (employee_no, first_name, last_name, position, employee_type, status, date_hired, site_id, area_id) values ('J-001', 'Jenny', 'Lopez', 'Janitor', 'janitor', 'active', '2025-01-01', '$SITE1', '$AREA')" >/dev/null
+check "a janitor at a post is not counted against the guards it needs" "$(pg "select guards_assigned from public.site_staffing where id = '$SITE1'")" "$GUARDS"
+check "a janitor needs the documents for deployment, but not the security license" "$(pg "select coalesce(string_agg(type_code, ',' order by type_code), '-') from public.compliance_gaps where employee_no = 'J-001'")" "$(pg "select string_agg(code, ',' order by code) from public.document_types where required_for_deployment and is_active and category <> 'license'")"
+check "a security guard still needs the license" "$(pg "select count(*) from public.compliance_gaps where employee_no = 'G-003' and type_code = 'SECURITY_LICENSE'")" "$(pg "select count(*) from public.employees e where e.employee_no = 'G-003' and not exists (select 1 from public.employee_documents d join public.document_types t on t.id = d.document_type_id where d.employee_id = e.id and t.code = 'SECURITY_LICENSE' and d.status = 'verified' and (d.expires_on is null or d.expires_on >= current_date))")"
+r=$(as_user "$OPS" "insert into public.employee_types (code, name) values ('driver', 'Driver')"); check_has "operations does not add employee types" "$r" "row-level security"
+as_user "$HR" "insert into public.employee_types (code, name, is_security, pay_basis) values ('driver', 'Driver', false, 'minimum_wage')" >/dev/null
+check "HR adds a type, with how it is paid" "$(pg "select name || ':' || is_security || ':' || pay_basis from public.employee_types where code = 'driver'")" "Driver:false:minimum_wage"
+r=$(as_user "$HR" "delete from public.employee_types where code = 'janitor'"); check_has "a type in use stays" "$r" "foreign key"
+as_user "$PAY" "update public.type_allowances set amount = 50 where employee_type = 'supervisor'" >/dev/null
+check "payroll sets the allowances; operations reads them but does not" "$(as_user "$OPS" "update public.type_allowances set amount = 99 returning amount"):$(pg "select amount from public.type_allowances where employee_type = 'supervisor'"):$(as_user "$OPS" "select count(*) from public.type_allowances")" ":50.00:2"
+check "guards read no types or allowances" "$(as_user "$BEA" "select count(*) from public.employee_types"):$(as_user "$BEA" "select count(*) from public.type_allowances")" "0:0"
+r=$(as_user "$OPS" "update public.employee_assignments set rest_day = 7 where employee_id = '$EDU_EMP' and end_date is null"); check_has "a rest day is a day of the week" "$r" "check constraint"
+as_user "$OPS" "update public.employee_assignments set rest_day = 0 where employee_id = '$EDU_EMP' and end_date is null" >/dev/null
+as_user "$OPS" "select public.deploy_employees(array['$EDU_EMP']::uuid[], '$SITE1')" >/dev/null
+check "a guard moved to another post keeps his rest day" "$(pg "select s.name || ':' || a.rest_day from public.employee_assignments a join public.sites s on s.id = a.site_id where a.employee_id = '$EDU_EMP' and a.end_date is null")" "Post A:0"
+# the 13th month in each cutoff from October: what Work out pay saves, and payroll files with and without the line
+P9=$(as_user "$PAY" "insert into public.payroll_periods (label, period_start, period_end, pay_date) values ('Sep 16 to 30, 2028', '2028-09-16', '2028-09-30', '2028-10-05') returning id")
+P10=$(as_user "$PAY" "insert into public.payroll_periods (label, period_start, period_end, pay_date) values ('Oct 1 to 15, 2028', '2028-10-01', '2028-10-15', '2028-10-20') returning id")
+P11=$(as_user "$PAY" "insert into public.payroll_periods (label, period_start, period_end, pay_date) values ('Oct 16 to 31, 2028', '2028-10-16', '2028-10-31', '2028-11-05') returning id")
+P12=$(as_user "$PAY" "insert into public.payroll_periods (label, period_start, period_end, pay_date) values ('Nov 1 to 15, 2028', '2028-11-01', '2028-11-15', '2028-11-20') returning id")
+as_user "$PAY" "select public.import_payslips('$P9', '[{\"employee_no\":\"G-002\",\"basic_pay\":\"10400\",\"thirteenth_basic\":\"10400\",\"posts_detail\":[{\"site_id\":\"$SITE1\",\"post\":\"Post A\",\"from\":\"2028-09-16\",\"to\":\"2028-09-30\",\"rate\":\"100\",\"days\":\"13\",\"basic\":\"10400\",\"thirteenth\":\"0\"}]}]'::jsonb)" >/dev/null
+as_user "$PAY" "select public.import_payslips('$P10', '[{\"employee_no\":\"G-002\",\"basic_pay\":\"10400\",\"earning: 13th month pay\":\"866.67\",\"thirteenth_basic\":\"10400\",\"posts_detail\":[{\"site_id\":\"$SITE1\",\"post\":\"Post A\",\"from\":\"2028-10-01\",\"to\":\"2028-10-15\",\"rate\":\"100\",\"days\":\"13\",\"basic\":\"10400\",\"thirteenth\":\"866.67\"}]}]'::jsonb)" >/dev/null
+as_user "$PAY" "select public.import_payslips('$P11', '[{\"employee_no\":\"G-003\",\"basic_pay\":\"6000\",\"earning: 13th Month Pay\":\"500\"}]'::jsonb)" >/dev/null
+as_user "$PAY" "select public.import_payslips('$P12', '[{\"employee_no\":\"G-003\",\"basic_pay\":\"6000\"}]'::jsonb)" >/dev/null
+for x in $P9 $P10 $P11 $P12; do as_user "$PAY" "select public.publish_payroll_period('$x')" >/dev/null; done
+check "a stretch's 13th month paid with its cutoff is kept with it, and the line counts in the gross" "$(pg "select (posts_detail -> 0 ->> 'thirteenth') || ':' || gross_pay from public.payslips where payroll_period_id = '$P10'")" "866.67:11266.67"
+t13p() { as_user "$PAY" "select (t -> 'payout' ->> 'to') || ' | ' || coalesce((select string_agg(e.employee_no || ':' || (r ->> 'basic') || ':' || (r ->> 'from') || '..' || (r ->> 'to'), ' ' order by e.employee_no, r ->> 'from') from jsonb_array_elements(t -> 'rows') r join public.employees e on e.id = (r ->> 'employee_id')::uuid), '-') || ' | ' || coalesce((select string_agg(e.employee_no || ':' || (r ->> 'amount') || ':' || (r ->> 'cutoffs') || ':' || (r ->> 'from') || '..' || (r ->> 'to'), ' ' order by e.employee_no) from jsonb_array_elements(t -> 'paid') r join public.employees e on e.id = (r ->> 'employee_id')::uuid), '-') from public.thirteenth_month_released($1) t"; }
+check "from October each cutoff pays its own: the payout covers to September, a cutoff without the line stays in it, what cutoffs paid is apart" "$(t13p 2028)" "2028-09-30 | G-002:10400.00:2028-09-16..2028-09-30 G-003:6000.00:2028-11-01..2028-11-15 | G-002:866.67:1:2028-10-01..2028-10-15 G-003:500.00:1:2028-10-16..2028-10-31"
+as_user "$PAY" "update public.pay_settings set thirteenth_cutoff_month = null where id" >/dev/null
+check "with the setting off the payout covers the whole year, and what cutoffs already paid stays out of it" "$(t13p 2028)" "2028-12-31 | G-002:10400.00:2028-09-16..2028-09-30 G-003:6000.00:2028-11-01..2028-11-15 | G-002:866.67:1:2028-10-01..2028-10-15 G-003:500.00:1:2028-10-16..2028-10-31"
+as_user "$PAY" "update public.pay_settings set thirteenth_cutoff_month = 10 where id" >/dev/null
+check "audit: the pay settings' changes are in the audit log" "$(pg "select count(distinct table_name) from public.audit_log where table_name in ('regional_wages', 'premium_rates', 'holidays', 'pay_settings', 'type_allowances', 'employee_types')")" "6"
+
 echo "== One employee's time in and out by month or dates (their page)"
 dsig() { echo "select string_agg(duty_date || ':' || coalesce(hours::text, '-') || ':' || array_to_string(flags, '+') || ':' || clean, ' ' order by duty_date, coalesce(time_in, time_out))"; }
 WANT=$(pg "$(dsig) from public.period_duties($TD - 12, $TD - 2) where employee_id = '$BEA_EMP'")

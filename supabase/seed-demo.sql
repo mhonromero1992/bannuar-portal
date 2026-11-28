@@ -9,7 +9,11 @@
 --     rule (night differential, SSS, PhilHealth and Pag-IBIG lines), clients' confirmations, and
 --     published, exactly as Payroll → Work out pay would; the latest ended cutoff is left as a
 --     draft with one exception to decide and paid leave in it, to work out and publish live;
---   * the 13th month then follows from what was published.
+--   * the 13th month then follows from what was published: the payout for January to September, and
+--     a twelfth of each cutoff's basic pay on its own payslip from October (the pay setting);
+--   * Bannuar's pay settings at work: the region's minimum wage (Region I, ₱560 a day, for the demo
+--     janitor), the year's holidays (and La Union's own day for the demo area), a guard's rest day,
+--     the supervisory allowance (SUP) for the detachment commander and the janitor's supply allowance.
 -- The year runs up to today, so run it again (after remove-demo.sql) on the morning of a
 -- presentation: the guards on shift will have timed in today.
 --
@@ -34,6 +38,8 @@ declare
   v_maria constant uuid := 'd0000000-0000-4000-8000-000000000302';
   v_jose constant uuid := 'd0000000-0000-4000-8000-000000000303';
   v_ana constant uuid := 'd0000000-0000-4000-8000-000000000304';
+  v_elena constant uuid := 'd0000000-0000-4000-8000-000000000307';
+  v_region constant uuid := (select id from public.wage_regions where name = 'Region I (Ilocos Region)');
   v_today constant date := public.manila_today();
   -- the demo year: this year, or last year in the first weeks of January
   y constant int := extract(year from public.manila_today() - 20)::int;
@@ -41,7 +47,9 @@ declare
   v_juan_site uuid;
 begin
   if exists (select 1 from public.employees where employee_no = 'DEMO-0001') then
-    if not exists (select 1 from public.attendance_logs where employee_id = v_juan) then
+    -- a demo from before time in and out, or before the pay settings (it has no janitor)
+    if not exists (select 1 from public.attendance_logs where employee_id = v_juan)
+       or not exists (select 1 from public.employees where employee_no = 'DEMO-0007') then
       raise exception 'An older demo is loaded. Run remove-demo.sql first, then this file.';
     end if;
     raise notice 'Demo data is already loaded.';
@@ -63,8 +71,12 @@ begin
   -- DEMO-0001's post today: the Main Gate until March, the Warehouse to October, then the Lobby
   v_juan_site := case when v_today < make_date(y, 4, 1) then v_site1 when v_today < make_date(y, 11, 1) then v_site2 else v_site3 end;
 
-  insert into public.areas (id, name, region, office_address)
-  values (v_area, 'Demo Area', 'Region I (Ilocos Region)', 'Demo office address');
+  insert into public.areas (id, name, region, office_address, wage_region_id)
+  values (v_area, 'Demo Area', 'Region I (Ilocos Region)', 'Demo office address', v_region);
+  -- the region's minimum wage for the demo year: what the demo janitor is paid (₱70 an hour)
+  insert into public.regional_wages (wage_region_id, effective_from, daily_wage, wage_order)
+  values (v_region, make_date(y, 1, 1), 560, 'Demo wage order')
+  on conflict (wage_region_id, effective_from) do nothing;
 
   insert into public.clients (id, name, industry, contact_person, status, notes)
   values (v_client, 'Demo Client Corporation', 'Commercial', 'Demo Contact', 'active', 'Demo record');
@@ -89,40 +101,56 @@ begin
     ('d0000000-0000-4000-8000-000000000305', 'DEMO-0005', 'Demo Pedro', 'Cruz', 'Bautista', '1988-11-02', 'male', 'married',
       '09170000005', 'Security Guard', 'regular', 'floating', '2021-07-01', v_area, null, 'Agoo, La Union'),
     ('d0000000-0000-4000-8000-000000000306', 'DEMO-0006', 'Demo Liza', null, 'Garcia', '1995-02-14', 'female', 'single',
-      '09170000006', 'HR Assistant', 'regular', 'active', '2023-05-02', v_area, null, 'San Fernando, La Union');
+      '09170000006', 'HR Assistant', 'regular', 'active', '2023-05-02', v_area, null, 'San Fernando, La Union'),
+    (v_elena, 'DEMO-0007', 'Demo Elena', 'Ramos', 'Mendoza', '1987-08-09', 'female', 'married',
+      '09170000007', 'Janitor', 'regular', 'active', '2025-06-02', v_area, v_site3, 'San Juan, La Union');
 
   update public.employees set floating_since = v_today - 160 where employee_no = 'DEMO-0005';
   update public.employees set is_field = false where employee_no = 'DEMO-0006';
+  -- their types: the detachment commander is a supervisor (SUP), the janitor is paid the minimum wage
+  update public.employees set employee_type = case employee_no when 'DEMO-0001' then 'supervisor' when 'DEMO-0006' then 'office'
+                                                                 when 'DEMO-0007' then 'janitor' else 'guard' end
+  where employee_no like 'DEMO-%';
+  -- the allowances' amounts for the demo (payroll sets the real ones; remove-demo.sql puts these back to 0)
+  update public.type_allowances set amount = 50, per = 'duty', note = 'Demo amount' where id = '00000000-0000-4000-8000-0000000000c1' and amount = 0;
+  update public.type_allowances set amount = 300, per = 'cutoff', note = 'Demo amount' where id = '00000000-0000-4000-8000-0000000000c2' and amount = 0;
 
   insert into public.site_supervisors (site_id, employee_id, role) values (v_site1, v_juan, 'detachment_commander');
 
   -- each guard's year, post by post: DEMO-0001 is Bannuar's example (₱100 an hour January to March,
   -- ₱90 April to October, ₱150 from November); DEMO-0002 and DEMO-0004 take the 6 PM shift, the last
-  -- shift of the day, which earns night differential
-  delete from public.employee_assignments where employee_id in (v_juan, v_maria, v_jose, v_ana);
-  insert into public.employee_assignments (employee_id, site_id, start_date, end_date, duty_hours, shift_start, note) values
-    (v_juan, v_site1, '2019-02-01', make_date(y, 3, 31), 12, '06:00', 'Demo record'),
-    (v_juan, v_site2, make_date(y, 4, 1), make_date(y, 10, 31), 12, '06:00', 'Demo record'),
-    (v_juan, v_site3, make_date(y, 11, 1), null, 12, '06:00', 'Demo record'),
-    (v_maria, v_site1, '2022-03-01', null, 12, '18:00', 'Demo record'),
-    (v_jose, v_site1, '2024-01-15', null, 12, '06:00', 'Demo record'),
-    (v_ana, v_site2, v_ana_hired, null, 12, '18:00', 'Demo record');
+  -- shift of the day, which earns night differential. DEMO-0002's rest day is Sunday, and the Main
+  -- Gate is short of relievers, so the Sundays she works earn the rest-day rate. The janitor works
+  -- 8 to 4 at the Lobby, Monday to Saturday (Sunday is her rest day).
+  delete from public.employee_assignments where employee_id in (v_juan, v_maria, v_jose, v_ana, v_elena);
+  insert into public.employee_assignments (employee_id, site_id, start_date, end_date, duty_hours, shift_start, rest_day, note) values
+    (v_juan, v_site1, '2019-02-01', make_date(y, 3, 31), 12, '06:00', null, 'Demo record'),
+    (v_juan, v_site2, make_date(y, 4, 1), make_date(y, 10, 31), 12, '06:00', null, 'Demo record'),
+    (v_juan, v_site3, make_date(y, 11, 1), null, 12, '06:00', null, 'Demo record'),
+    (v_maria, v_site1, '2022-03-01', null, 12, '18:00', 0, 'Demo record'),
+    (v_jose, v_site1, '2024-01-15', null, 12, '06:00', null, 'Demo record'),
+    (v_ana, v_site2, v_ana_hired, null, 12, '18:00', null, 'Demo record'),
+    (v_elena, v_site3, '2025-06-02', null, 8, '08:00', 0, 'Demo record');
 
   insert into public.employee_compensation (employee_id, pay_basis, daily_rate, effective_on) values
     (v_juan, 'daily', 1200, make_date(y, 1, 1)), (v_maria, 'daily', 800, make_date(y, 1, 1)),
     (v_jose, 'daily', 800, make_date(y, 1, 1)), (v_ana, 'daily', 720, make_date(y, 1, 1)),
     ('d0000000-0000-4000-8000-000000000305', 'daily', 800, make_date(y, 1, 1)),
-    ('d0000000-0000-4000-8000-000000000306', 'monthly', null, make_date(y, 1, 1));
+    ('d0000000-0000-4000-8000-000000000306', 'monthly', null, make_date(y, 1, 1)),
+    (v_elena, 'daily', 560, make_date(y, 1, 1));
   update public.employee_compensation set monthly_rate = 18000 where employee_id = 'd0000000-0000-4000-8000-000000000306';
 
-  -- the client's pay rule: Bannuar's standard lines, a meal allowance, and the employee's share of
-  -- SSS (5% of the monthly salary credit), PhilHealth (2.5%) and Pag-IBIG (2%, up to ₱200 a month),
-  -- half in each cutoff. Payroll can change any line in Settings → Pay rules and rates.
+  -- the client's pay rule: Bannuar's standard lines (overtime at the area's rate, night differential
+  -- at the setting, holiday and rest-day premiums at the area's table), a meal allowance, and the
+  -- employee's share of SSS (5% of the monthly salary credit), PhilHealth (2.5%) and Pag-IBIG (2%,
+  -- up to ₱200 a month), half in each cutoff. Payroll can change any line in Settings → Pay rules and rates.
   insert into public.pay_rules (id, client_id, name, is_default, regular_hours, night_diff, night_diff_hours, days_per_month, formulas, notes)
   values (v_rule, v_client, 'Demo Client Corporation', true, 8, 'last_shift', 8, 26, '[
     {"code": "basic", "label": "Basic pay", "formula": "rate * regular_hours", "kind": "earning", "thirteenth": true},
-    {"code": "overtime", "label": "Overtime pay", "formula": "rate * 125% * overtime_hours", "kind": "earning", "thirteenth": false},
-    {"code": "night_diff", "label": "Night differential", "formula": "rate * 10% * night_hours", "kind": "earning", "thirteenth": false},
+    {"code": "overtime", "label": "Overtime pay", "formula": "rate * ot_rate * overtime_hours", "kind": "earning", "thirteenth": false},
+    {"code": "night_diff", "label": "Night differential", "formula": "rate * nd_rate * night_hours", "kind": "earning", "thirteenth": false},
+    {"code": "holiday", "label": "Holiday premium", "formula": "holiday_premium", "kind": "earning", "thirteenth": false},
+    {"code": "rest_day", "label": "Rest day premium", "formula": "restday_premium", "kind": "earning", "thirteenth": false},
     {"code": "allowances", "label": "Meal allowance", "formula": "days * 25", "kind": "earning", "thirteenth": false},
     {"code": "sss", "label": "SSS", "formula": "min(max(round((basic + overtime + night_diff) * 2 / 500) * 500, 5000), 35000) * 5% / 2", "kind": "deduction", "thirteenth": false},
     {"code": "philhealth", "label": "PhilHealth", "formula": "min(max(basic * 2, 10000), 100000) * 2.5% / 2", "kind": "deduction", "thirteenth": false},
@@ -143,9 +171,24 @@ begin
          'verified', 'Demo document'
   from public.employees e
   cross join public.document_types dt
-  where e.employee_no in ('DEMO-0001', 'DEMO-0002', 'DEMO-0003', 'DEMO-0004', 'DEMO-0005')
+  where e.employee_no in ('DEMO-0001', 'DEMO-0002', 'DEMO-0003', 'DEMO-0004', 'DEMO-0005', 'DEMO-0007')
     and dt.required_for_deployment
-    and not (e.employee_no = 'DEMO-0004' and dt.code = 'NBI_CLEARANCE');
+    and not (e.employee_no = 'DEMO-0004' and dt.code = 'NBI_CLEARANCE')
+    and not (e.employee_no = 'DEMO-0007' and dt.category = 'license');  -- a janitor needs no security license
+
+  -- the year's holidays set by law (Holy Week and the Eid holidays move each year, so the demo leaves
+  -- them out) and La Union's own day, a local holiday of the demo area
+  insert into public.holidays (day, name, kind, area_ids)
+  select h.day, 'Demo · ' || h.name, h.kind, case when h.local then array[v_area] else '{}'::uuid[] end
+  from (values (make_date(y, 1, 1), 'New Year''s Day', 'regular', false), (make_date(y, 4, 9), 'Araw ng Kagitingan', 'regular', false),
+               (make_date(y, 5, 1), 'Labor Day', 'regular', false), (make_date(y, 6, 12), 'Independence Day', 'regular', false),
+               (make_date(y, 8, 21), 'Ninoy Aquino Day', 'special', false),
+               (make_date(y, 8, 31) - ((extract(isodow from make_date(y, 8, 31))::int + 6) % 7), 'National Heroes Day', 'regular', false),
+               (make_date(y, 10, 29), 'La Union founding anniversary', 'special', true), (make_date(y, 11, 1), 'All Saints'' Day', 'special', false),
+               (make_date(y, 11, 30), 'Bonifacio Day', 'regular', false), (make_date(y, 12, 8), 'Feast of the Immaculate Conception', 'special', false),
+               (make_date(y, 12, 25), 'Christmas Day', 'regular', false), (make_date(y, 12, 30), 'Rizal Day', 'regular', false),
+               (make_date(y, 12, 31), 'Last Day of the Year', 'special', false)) as h (day, name, kind, local)
+  on conflict (day, name) do nothing;
 
   insert into public.employee_government_ids (employee_id, sss_no, philhealth_no, pagibig_no, tin)
   select id, '00-0000000-0', '00-000000000-0', '0000-0000-0000', '000-000-000-000'
@@ -239,7 +282,14 @@ begin
     select 1
     from (select extract(day from (date_trunc('month', d) + interval '1 month - 1 day'))::int as dim) m
     cross join generate_series(0, m.dim - 27) k
-    where extract(day from d)::int = ((floor((k + 0.5) * m.dim / (m.dim - 26))::int + g.ord) % m.dim) + 1);
+    where extract(day from d)::int = ((floor((k + 0.5) * m.dim / (m.dim - 26))::int + g.ord) % m.dim) + 1)
+  union all
+  -- the janitor: 8 to 4, Monday to Saturday (Sunday is her rest day)
+  select a.employee_id, e.employee_no, a.site_id, d::date, a.shift_start, a.duty_hours
+  from public.employee_assignments a
+  join public.employees e on e.id = a.employee_id and e.employee_no = 'DEMO-0007'
+  cross join lateral generate_series(greatest(a.start_date, make_date(y, 1, 1), e.date_hired), least(coalesce(a.end_date, v_until), v_until), interval '1 day') d
+  where extract(dow from d) <> 0;
 
   -- days off sick, with no leave filed, so not paid: DEMO-0002 two days in June, DEMO-0003 one in March
   delete from demo_duty x
@@ -357,49 +407,90 @@ begin
 
   -- 2e. the payslips of the published cutoffs, worked out as Payroll → Work out pay does it: each
   -- guard's assignment in the cutoff, the duties that count there (clean ones and the exceptions
-  -- payroll counted), at the post's hourly rate and the client's rule (8 regular hours of a 12-hour
-  -- duty, the rest overtime at 125%, the 6 PM shift's 8 hours of night differential at 10%, the
-  -- meal allowance, then SSS, PhilHealth and Pag-IBIG). supabase/tests/seed-check.mjs runs the
-  -- portal's own pay engine on this year and checks every figure.
+  -- payroll counted), at the post's hourly rate (the janitor: the region's minimum wage ÷ 8) and the
+  -- client's rule: 8 regular hours of a 12-hour duty, the rest overtime at 125%, the 6 PM shift's 8
+  -- hours of night differential at 10%, what duties on holidays and rest days earn on top at the
+  -- standard table (a regular holiday 200% and 260% for overtime, a special day 130% and 169%, a rest
+  -- day 130% and 169%, a holiday on a rest day 260% and 338%, a special day on a rest day 150% and
+  -- 195%), the meal allowance, then SSS, PhilHealth and Pag-IBIG; the supervisor's ₱50 a duty and
+  -- the janitor's ₱300 a cutoff; and from October a twelfth of the basic pay as the 13th month.
+  -- supabase/tests/seed-check.mjs runs the portal's own pay engine on this year and checks every figure.
   for p in select * from demo_period where not draft order by p_start loop
     insert into public.payslips (payroll_period_id, employee_id, site_name, days_worked, hours_worked, overtime_hours,
       night_diff_hours, basic_pay, overtime_pay, night_diff_pay, holiday_pay, allowances, other_earnings, gross_pay,
       sss, philhealth, pagibig, withholding_tax, loans, other_deductions, total_deductions, net_pay,
       earnings_detail, deductions_detail, remarks, thirteenth_basic, posts_detail)
-    select p.id, w.employee_id, w.post, w.days, w.days * 8, w.days * 4, w.days * w.night,
-           w.basic, w.overtime, w.night_diff, 0, w.allowances, 0, w.gross, w.sss, w.philhealth, w.pagibig, 0, 0, 0,
-           w.sss + w.philhealth + w.pagibig, w.gross - (w.sss + w.philhealth + w.pagibig), '[]'::jsonb, '[]'::jsonb,
-           format('%s: %s %s of %s hours at ₱%s an hour', w.post, w.days, case when w.days = 1 then 'duty' else 'duties' end,
-                  w.duty_hours, to_char(w.rate, 'FM9999990.00')),
+    select p.id, w.employee_id, w.post, w.days, w.days * 8, w.days * w.ot, w.days * w.night,
+           w.basic, w.overtime, w.night_diff, w.holiday, w.allowances, w.other, w.gross, w.sss, w.philhealth, w.pagibig, 0, 0, 0,
+           w.sss + w.philhealth + w.pagibig, w.gross - (w.sss + w.philhealth + w.pagibig),
+           coalesce((select jsonb_agg(jsonb_build_object('label', x.label, 'amount', x.amount) order by x.label)
+                     from (values ('Rest day premium', w.rest_day), ('Supervisory allowance (SUP)', w.sup),
+                                  ('Supply allowance', w.supply), ('13th month pay', w.thirteenth)) x (label, amount) where x.amount <> 0), '[]'::jsonb),
+           '[]'::jsonb,
+           format('%s: %s %s of %s hours%s at ₱%s an hour', w.post, w.days, case when w.days = 1 then 'duty' else 'duties' end, w.duty_hours,
+                  case when w.on_holidays + w.on_rest > 0 then ' (' || concat_ws(', ',
+                    case when w.on_holidays > 0 then w.on_holidays || case when w.on_holidays = 1 then ' on a holiday' else ' on holidays' end end,
+                    case when w.on_rest > 0 then w.on_rest || case when w.on_rest = 1 then ' on a rest day' else ' on rest days' end end) || ')' else '' end,
+                  to_char(w.rate, 'FM9999990.00')),
            w.basic,
            jsonb_build_array(jsonb_build_object('site_id', w.site_id, 'post', w.post, 'from', w.p_from, 'to', w.p_to,
-                                                'rate', w.rate, 'days', w.days, 'leave_days', 0, 'basic', w.basic))
+                                                'rate', w.rate, 'days', w.days, 'leave_days', 0, 'basic', w.basic, 'thirteenth', w.thirteenth))
     from (
       select v.*, round(least(greatest(round((v.basic + v.overtime + v.night_diff) * 2 / 500) * 500, 5000), 35000) * 0.05 / 2, 2) as sss,
              round(least(greatest(v.basic * 2, 10000), 100000) * 0.025 / 2, 2) as philhealth,
              round(least(v.basic * 2, 10000) * 0.02 / 2, 2) as pagibig,
-             v.basic + v.overtime + v.night_diff + v.allowances as gross
+             v.rest_day + v.sup + v.supply + v.thirteenth as other,
+             v.basic + v.overtime + v.night_diff + v.holiday + v.allowances + v.rest_day + v.sup + v.supply + v.thirteenth as gross
       from (
-        select c.*, round(c.rate * 8 * c.days, 2) as basic, round(c.rate * 1.25 * 4 * c.days, 2) as overtime,
-               round(c.rate * 0.10 * c.night * c.days, 2) as night_diff, round(c.days * 25.0, 2) as allowances
+        select c.*, b.basic, round(c.rate * 1.25 * c.ot * c.days, 2) as overtime,
+               round(c.rate * 0.10 * c.night * c.days, 2) as night_diff,
+               round(c.rate * (c.special * (0.30 * 8 + 0.44 * c.ot) + c.special_rest * (0.50 * 8 + 0.70 * c.ot)
+                               + c.holiday_n * (1.00 * 8 + 1.35 * c.ot) + c.holiday_rest * (1.60 * 8 + 2.13 * c.ot)), 2) as holiday,
+               round(c.rate * c.rest * (0.30 * 8 + 0.44 * c.ot), 2) as rest_day,
+               round(c.days * 25.0, 2) as allowances,
+               case when c.employee_type = 'supervisor' then round(c.days * 50.0, 2) else 0 end as sup,
+               case when c.employee_type = 'janitor' then 300.00 else 0 end as supply,
+               case when c.p_from >= make_date(y, 10, 1) then round(b.basic / 12, 2) else 0 end as thirteenth,
+               c.special + c.special_rest + c.holiday_n + c.holiday_rest as on_holidays,
+               c.rest + c.special_rest + c.holiday_rest as on_rest
         from (
-          select a.employee_id, a.site_id, s.name as post, a.duty_hours,
+          select a.employee_id, e.employee_type, a.site_id, s.name as post, a.duty_hours, a.duty_hours - 8 as ot,
                  greatest(a.start_date, p.p_start, e.date_hired) as p_from, least(coalesce(a.end_date, p.p_end), p.p_end) as p_to,
-                 (select r.hourly_rate from public.pay_rates r where r.site_id = a.site_id and r.effective_from <= greatest(a.start_date, p.p_start)
-                  order by r.effective_from desc limit 1) as rate,
+                 case when e.employee_type = 'janitor'
+                   then (select w.daily_wage / 8 from public.regional_wages w where w.wage_region_id = coalesce(s.wage_region_id, ar.wage_region_id)
+                           and w.effective_from <= greatest(a.start_date, p.p_start) order by w.effective_from desc limit 1)
+                   else (select r.hourly_rate from public.pay_rates r where r.site_id = a.site_id and r.effective_from <= greatest(a.start_date, p.p_start)
+                           order by r.effective_from desc limit 1) end as rate,
                  case when a.shift_start = '18:00' then 8 else 0 end as night,
-                 (select count(*) from public.period_duties(p.p_start, p.p_end) d
-                  left join public.duty_decisions dd on dd.period_id = p.id and dd.log_id = d.log_id
-                  where d.employee_id = a.employee_id and d.site_id = a.site_id
-                    and d.duty_date between greatest(a.start_date, p.p_start, e.date_hired) and least(coalesce(a.end_date, p.p_end), p.p_end)
-                    and ((d.clean and dd.decision is distinct from 'not_count') or dd.decision = 'count'))::int as days
+                 k.days, k.rest, k.special, k.special_rest, k.holiday_n, k.holiday_rest
           from public.employee_assignments a
           join public.employees e on e.id = a.employee_id
           join public.sites s on s.id = a.site_id
-          where e.employee_no in ('DEMO-0001', 'DEMO-0002', 'DEMO-0003', 'DEMO-0004')
+          left join public.areas ar on ar.id = s.area_id
+          cross join lateral (
+            -- the duties that count, and the kind of day each fell on: the calendar for the post's area
+            -- (a regular holiday before a special day) and the assignment's rest day
+            select count(*)::int as days, count(*) filter (where x.kind = 'rest')::int as rest, count(*) filter (where x.kind = 'special')::int as special,
+                   count(*) filter (where x.kind = 'special_rest')::int as special_rest, count(*) filter (where x.kind = 'holiday')::int as holiday_n,
+                   count(*) filter (where x.kind = 'holiday_rest')::int as holiday_rest
+            from (
+              select case when h.regular then case when r.rest then 'holiday_rest' else 'holiday' end
+                          when h.special then case when r.rest then 'special_rest' else 'special' end
+                          when r.rest then 'rest' else 'ordinary' end as kind
+              from public.period_duties(p.p_start, p.p_end) d
+              left join public.duty_decisions dd on dd.period_id = p.id and dd.log_id = d.log_id
+              cross join lateral (select coalesce(bool_or(hh.kind = 'regular'), false) as regular, coalesce(bool_or(hh.kind = 'special'), false) as special
+                                  from public.holidays hh where hh.day = d.duty_date and (cardinality(hh.area_ids) = 0 or s.area_id = any (hh.area_ids))) h
+              cross join lateral (select coalesce(a.rest_day = extract(dow from d.duty_date)::int, false) as rest) r
+              where d.employee_id = a.employee_id and d.site_id = a.site_id
+                and d.duty_date between greatest(a.start_date, p.p_start, e.date_hired) and least(coalesce(a.end_date, p.p_end), p.p_end)
+                and ((d.clean and dd.decision is distinct from 'not_count') or dd.decision = 'count')) x
+          ) k
+          where e.employee_no in ('DEMO-0001', 'DEMO-0002', 'DEMO-0003', 'DEMO-0004', 'DEMO-0007')
             and a.start_date <= p.p_end and coalesce(a.end_date, p.p_end) >= p.p_start
             and greatest(a.start_date, p.p_start, e.date_hired) <= least(coalesce(a.end_date, p.p_end), p.p_end)
         ) c
+        cross join lateral (select round(c.rate * 8 * c.days, 2) as basic) b
         where c.days > 0
       ) v
     ) w;

@@ -4,11 +4,12 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { errorText, fmtNum } from '../lib/format';
 import { checkFileStorage, STORAGE_FOLDER, type StorageCheck } from '../lib/files';
-import { useAreas, useDocTypes, useLeaveTypes } from '../lib/refs';
-import { Badge, Empty, ErrorState, Loading, PageHead, Tabs, TextField, useToast } from '../ui/kit';
+import { useAreas, useDocTypes, useLeaveTypes, useWageRegions } from '../lib/refs';
+import { Badge, Empty, ErrorState, Loading, PageHead, SelectField, Tabs, TextField, useToast } from '../ui/kit';
 import { PaySettings } from './Pay';
+import { EmployeeTypeSettings, HolidaySettings, WagesAndPremiums } from './paySettings';
 
-type Tab = 'areas' | 'documents' | 'leave' | 'pay' | 'storage';
+type Tab = 'areas' | 'documents' | 'leave' | 'types' | 'pay' | 'wages' | 'holidays' | 'storage';
 
 export default function Settings() {
   const { can } = useAuth();
@@ -16,7 +17,10 @@ export default function Settings() {
     { id: 'areas' as Tab, label: 'Areas', show: can.ops },
     { id: 'documents' as Tab, label: 'Document types', show: can.hr },
     { id: 'leave' as Tab, label: 'Leave types', show: can.hr },
+    { id: 'types' as Tab, label: 'Employee types', show: can.hr || can.payroll },
     { id: 'pay' as Tab, label: 'Pay rules and rates', show: can.payroll || can.hr },
+    { id: 'wages' as Tab, label: 'Wages and premiums', show: can.payroll || can.hr },
+    { id: 'holidays' as Tab, label: 'Holidays', show: can.payroll || can.hr || can.ops },
     { id: 'storage' as Tab, label: 'File storage', show: can.admin },
   ].filter((t) => t.show);
   const [tab, setTab] = useState<Tab>(tabs[0]?.id ?? 'areas');
@@ -27,7 +31,10 @@ export default function Settings() {
       {tab === 'areas' && <Areas />}
       {tab === 'documents' && <DocTypes />}
       {tab === 'leave' && <LeaveTypes />}
+      {tab === 'types' && <EmployeeTypeSettings />}
       {tab === 'pay' && <PaySettings />}
+      {tab === 'wages' && <WagesAndPremiums />}
+      {tab === 'holidays' && <HolidaySettings />}
       {tab === 'storage' && <FileStorage />}
     </>
   );
@@ -114,14 +121,16 @@ function FileStorage() {
 
 function Areas() {
   const q = useAreas();
+  const regions = useWageRegions();
   const qc = useQueryClient();
   const toast = useToast();
+  const regionName = (id: string) => regions.data?.find((r) => r.id === id)?.name ?? null;
   const add = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
     const f = Object.fromEntries(new FormData(form)) as Record<string, string>;
     if (!f.name.trim()) return toast('Enter the area name.', 'error');
-    const { error } = await supabase.from('areas').insert({ name: f.name.trim(), region: f.region.trim() || null, office_address: f.office_address.trim() || null });
+    const { error } = await supabase.from('areas').insert({ name: f.name.trim(), wage_region_id: f.wage_region_id || null, region: f.wage_region_id ? regionName(f.wage_region_id) : null, office_address: f.office_address.trim() || null });
     if (error) return toast(error.code === '23505' ? 'An area with this name exists.' : errorText(error), 'error');
     form.reset();
     qc.invalidateQueries({ queryKey: ['areas'] });
@@ -132,14 +141,32 @@ function Areas() {
     if (error) return toast(errorText(error), 'error');
     qc.invalidateQueries({ queryKey: ['areas'] });
   };
+  const setRegion = async (id: string, regionId: string) => {
+    const { error } = await supabase.from('areas').update({ wage_region_id: regionId || null, region: regionId ? regionName(regionId) : null }).eq('id', id);
+    if (error) return toast(errorText(error), 'error');
+    qc.invalidateQueries({ queryKey: ['areas'] });
+    qc.invalidateQueries({ queryKey: ['wage-regions'] });
+    toast('Minimum wage region saved.');
+  };
   return (
     <div className="grid grid-2">
       <div className="panel">
         {q.isLoading ? <Loading /> : q.error ? <ErrorState error={errorText(q.error)} /> : !q.data?.length ? <Empty title="No areas yet" /> : (
           <table className="table">
-            <thead><tr><th>Area</th><th>Region</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th>Area</th><th>Minimum wage region</th><th>Status</th><th /></tr></thead>
             <tbody>{q.data.map((a) => (
-              <tr key={a.id}><td><b>{a.name}</b><span className="cell-sub">{a.office_address}</span></td><td>{a.region}</td><td>{a.is_active ? <Badge tone="ok">Active</Badge> : <Badge>Inactive</Badge>}</td><td><button className="link-btn" type="button" onClick={() => toggle(a.id, a.is_active)}>{a.is_active ? 'Deactivate' : 'Activate'}</button></td></tr>
+              <tr key={a.id}>
+                <td><b>{a.name}</b><span className="cell-sub">{a.office_address}</span></td>
+                <td>
+                  <select className="select" style={{ minWidth: 200 }} aria-label={`${a.name} minimum wage region`} value={a.wage_region_id ?? ''} onChange={(e) => setRegion(a.id, e.target.value)}>
+                    <option value="">Not set</option>
+                    {(regions.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  </select>
+                  {!a.wage_region_id && a.region && <span className="cell-sub">Typed before: {a.region}</span>}
+                </td>
+                <td>{a.is_active ? <Badge tone="ok">Active</Badge> : <Badge>Inactive</Badge>}</td>
+                <td><button className="link-btn" type="button" onClick={() => toggle(a.id, a.is_active)}>{a.is_active ? 'Deactivate' : 'Activate'}</button></td>
+              </tr>
             ))}</tbody>
           </table>
         )}
@@ -147,7 +174,7 @@ function Areas() {
       <form className="panel panel-pad form" onSubmit={add}>
         <h2>Add an area</h2>
         <TextField label="Name" name="name" placeholder="La Union" />
-        <TextField label="Region" name="region" optional placeholder="Region I (Ilocos Region)" />
+        <SelectField label="Minimum wage region" name="wage_region_id" optional placeholder="Not set" options={(regions.data ?? []).map((r) => ({ value: r.id, label: r.name }))} hint="Posts in the area with no hourly rate of their own pay this region's minimum wage." />
         <TextField label="Office address" name="office_address" optional />
         <div className="form-foot"><button className="btn" type="submit">Add the area</button></div>
       </form>

@@ -475,6 +475,10 @@ a.tile:hover { box-shadow: var(--shadow-hover); transform: translateY(-2px); }
 .tl-bar.is-projected.is-dim .tl-mark { background: #eef0f3; box-shadow: inset 0 0 0 1.5px #c4c9d0; }
 .tl-swatch--released { background: var(--ink); }
 .tl-swatch--projected { background: color-mix(in srgb, var(--ink) 10%, #fff); box-shadow: inset 0 0 0 1.5px var(--ink); }
+/* paid with each cutoff from October: not a post and not in the payout, so a neutral slate, dotted */
+.tl-bar.is-cutoff .tl-mark { background: #e8ecf1; color: var(--ink); box-shadow: inset 0 0 0 1.5px #8a97a8; background-image: radial-gradient(circle, rgba(13, 26, 43, 0.16) 1px, transparent 1.3px); background-size: 6px 6px; }
+.tl-bar.is-cutoff.is-dim .tl-mark { background: #eef0f3; box-shadow: inset 0 0 0 1.5px #c4c9d0; }
+.tl-swatch--cutoff { background: #e8ecf1; box-shadow: inset 0 0 0 1.5px #8a97a8; }
 .tl-bar.is-picked .tl-mark { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--bar); }
 .tl-mark.is-tight { padding: 0 4px; justify-content: center; }
 .tl-amt { font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.005em; }
