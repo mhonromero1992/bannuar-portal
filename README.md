@@ -250,7 +250,9 @@ holiday's rate (the night differential is 10% of the regular rate, as Bannuar as
 tax and loans: put them in the payroll file for now.
 
 **Updating a project that already runs the portal:** paste `supabase/schema.sql` into the SQL
-Editor again. It only adds; existing records stay, and every employee already at a post gets an open
+Editor again, just before the new version of the portal goes live: the new version needs it, and the
+version before may not work with it ([SETUP step 13](supabase/SETUP.md) says why for the pay
+settings). It only adds; existing records stay, and every employee already at a post gets an open
 assignment from their hiring date. Then give each post (or client) an hourly rate. For the pay
 settings (minimum wages, holidays, rest days, employee types and allowances, the 13th month from
 October), follow [SETUP step 13](supabase/SETUP.md): each area's region and its minimum wage, the

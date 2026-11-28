@@ -471,6 +471,10 @@ each employee a type (office staff from "Field personnel" off, detachment comman
 supervisors from their position; everyone else a security guard), and the Standard pay rule the
 holiday and rest-day lines (only while it still has the three lines it started with).
 
+Run the schema just before this version of the portal goes live, not days ahead: the portal before
+it does not know the Standard rule's new lines (Work out pay stops at `Unknown name "ot_rate"`), and
+this version needs the new tables (its Employees list asks for the latest `schema.sql` until then).
+
 1. **Areas** (operations): check each area's **Minimum wage region**. A post in another region than
    its area picks its own on the post's form.
 2. **Wages and premiums** (payroll): **Add a minimum wage** for each region Bannuar works in, from
