@@ -298,7 +298,8 @@ Services (Singapore) to it.
 |---|---|
 | Organisation | `areas`, `clients`, `sites` (posts), `site_supervisors` (detachment commanders, inspectors) |
 | 201 file | `employees`, `employee_compensation`, `employee_government_ids`, `employee_documents`, `document_types` |
-| Payroll | `payroll_periods` (cutoffs), `payslips`, `payroll_concerns` |
+| Payroll | `payroll_periods` (cutoffs), `payslips`, `payroll_concerns`, `pay_rules`, `pay_rates`, `employee_assignments` (with each guard's rest day) |
+| Pay settings | `wage_regions` and `regional_wages` (minimum wage by region, from each wage order), `premium_rates` (overtime, rest-day and holiday rates; the standard table and tables for chosen areas), `holidays`, `pay_settings` (night differential, the 13th month month), `employee_types` and `type_allowances` |
 | Requests | `leave_types`, `leave_credits`, `leave_requests`, `coe_requests`, `certificates`, `profile_change_requests` |
 | Communication | `announcements`, `announcement_receipts`, `notifications`, `device_tokens` |
 | App activation | `activation_tickets`, `activation_attempts` (service role only) |
@@ -462,11 +463,44 @@ and who made it and when). Nothing to set up beyond running the schema again: it
 `report_attendance`, `report_cutoff_coverage` and `report_contributions`. Opening the government
 contributions report is written to the audit log.
 
+## 13. Pay settings: minimum wages, holidays, rest days and allowances
+
+Bannuar's payroll rules of November 2026, set in the portal (**Settings**) once the schema has run
+again (step 2). The first run gives each area and post the minimum wage region its region text names,
+each employee a type (office staff from "Field personnel" off, detachment commanders and
+supervisors from their position; everyone else a security guard), and the Standard pay rule the
+holiday and rest-day lines (only while it still has the three lines it started with).
+
+Run the schema just before this version of the portal goes live, not days ahead: the portal before
+it does not know the Standard rule's new lines (Work out pay stops at `Unknown name "ot_rate"`), and
+this version needs the new tables (its Employees list asks for the latest `schema.sql` until then).
+
+1. **Areas** (operations): check each area's **Minimum wage region**. A post in another region than
+   its area picks its own on the post's form.
+2. **Wages and premiums** (payroll): **Add a minimum wage** for each region Bannuar works in, from
+   the region's latest wage order (the rate for non-agriculture workers). A post with no hourly rate
+   of its own and no client rate pays it (daily wage ÷ 8 an hour); janitors are always paid it.
+3. Same tab: the **Standard** table has the Labor Code's rates; **Add a table for some areas** where
+   a contract pays more. Check the night differential (10%) and **Each cutoff pays its own 13th month
+   from** (October: the year's payout covers January to September).
+4. **Holidays** (payroll): **Add the holidays set by law** for the year, then the ones the year's
+   proclamation declares (Eid'l Fitr, Eid'l Adha, and any day it moves or adds), and local holidays
+   for the areas they apply to.
+5. **Employee types** (HR and payroll): set the amounts of the supervisory allowance (SUP) and the
+   janitor's supply allowance; nothing is paid while they are ₱0. Check each employee's **Type**.
+6. Each guard's **Rest day** is set on their assignment (the employee's Deployment tab → Assignment
+   history → Edit). A guard moved to another post keeps it.
+7. A client's own pay rule pays holiday and rest-day duties only with the two premium lines: open
+   each rule (Settings → Pay rules and rates) and **Add the two lines** where it asks.
+
+Cutoffs from October published before this update did not pay their 13th month with the pay; they
+stay in the year's payout, so nothing is missed.
+
 ## Tested
 
 `schema.sql` was run against Postgres 16 with stand-ins for Supabase's `auth` and `storage`
 schemas and its `anon` / `authenticated` / `authenticator` roles, connecting the way the Supabase
-API does. 499 checks passed: sign-up rules, employee activation through one-time tickets (rate
+API does. 540 checks passed: sign-up rules, employee activation through one-time tickets (rate
 limits per employee number and per IP, the facts removed from the login's metadata), who sees which
 rows for every role, payroll import and publishing, the leave and COE flows, certificate
 verification, announcements, website forms, storage folders, admin tools, push devices, attendance
@@ -482,8 +516,11 @@ the document checks (whose files Claude may read, which types), the cutoff revie
 become a duty, what counts, payroll's decisions, the client's confirmation and its deadline),
 pay from attendance and the 13th month from released payroll, one employee's duties by dates, the
 post logbook (who may send and see a page, how names are matched and lines compared, adding a missed
-duty once, what clients may not do), the reports (who may run which, the figures and totals), and
-the demo scripts on an empty database (the demo logbook page included). Upgrading a database built with the previous `schema.sql` was
+duty once, what clients may not do), the reports (who may run which, the figures and totals), the
+pay settings (who may read and change each, an area in one table of rates at most, the standard
+table kept, holidays, rest days kept on a move, janitors outside the guard count and the security
+license, the 13th month a cutoff paid kept out of the payout, an older database brought up to date),
+and the demo scripts on an empty database (the demo logbook page included). Upgrading a database built with the previous `schema.sql` was
 tested too. It has not yet been run inside a real Supabase project.
 
 The Edge Functions have their own tests (Deno, with a mocked admin client, a fake S3 and no

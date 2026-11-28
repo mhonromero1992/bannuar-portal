@@ -61,13 +61,19 @@ The project's sign-in settings, as read on 8 November 2026: email sign-in on, si
 ### Demo data
 
 `supabase/seed-demo.sql` fills an empty project with one consistent demo year, every record marked
-"Demo": a client with three posts, six employees, a year of time in and out (with a few absences
+"Demo": a client with three posts, seven employees, a year of time in and out (with a few absences
 and exceptions), every cutoff of the year published but the latest, and payslips worked out exactly
-as **Work out pay** does from that time in and out (the database tests check every figure). The
+as **Work out pay** does from that time in and out (the database tests check every figure). The pay
+settings are at work: the year's holidays (and La Union's founding anniversary, a local holiday of
+the demo area), DEMO-0002's Sunday rest day (the Sundays she works earn the rest-day rate), the
+detachment commander's supervisory allowance (SUP, ₱50 a duty), and a janitor, DEMO-0007, paid
+Region I's minimum wage (a demo ₱560 a day) with her supply allowance (₱300 a cutoff); from October
+each payslip carries its 13th month pay. The
 latest cutoff is a draft: an approved day of leave to pay, a duty logged away from the post for
 payroll to decide, and the client's confirmation still open. The 13th month then reads from the
 published cutoffs, with DEMO-0001 as Bannuar's example: ₱100 an hour January to March, ₱90 April to
-October and ₱150 from November make ₱21,320. The demo year follows the date it is loaded, so load
+October and ₱150 from November make ₱21,320 for the year: a payout of ₱14,560 for January to
+September, ₱1,560 paid with October's cutoffs, and ₱2,600 each with November's and December's. The demo year follows the date it is loaded, so load
 it on the morning of a presentation. Paste into the SQL Editor, in this order:
 
 1. `supabase/remove-demo.sql`, when an older demo is loaded (the seed asks for this when it finds one).
@@ -80,7 +86,7 @@ it on the morning of a presentation. Paste into the SQL Editor, in this order:
 **Before launch**, take the demo out: invite your own super admin from **Users and roles** and sign
 in as them, then run `supabase/remove-demo.sql`. It deletes every demo record (people, time in and
 out, cutoffs and payslips, the 13th month payout if one was made during the demo, leave, requests,
-certificates, the client, its posts and rates), what trying the portal made from them (the demo
+certificates, the client, its posts and rates, its holidays and minimum wage, the allowance amounts it set), what trying the portal made from them (the demo
 applicant if they were hired, cutoffs created since the demo was loaded that have no payslips), the
 demo app and client logins, notifications about demo records, and the demo super admin, which it
 keeps only while it is the only super admin (it says so; run it again after signing in as your
@@ -99,8 +105,8 @@ made. No account or record was created.
 | Screen | For | What it does |
 |---|---|---|
 | Dashboard | all staff | What waits for a decision first (leave, certificates, detail changes, payroll concerns, applications, proposal requests), then the roll, today's time in and out (and how many need a look), floating guards near the six-month limit, expired documents, each post's guards against the number needed, and the roll by status. Jump to (Ctrl K, in the top bar on every screen) finds an employee, a post or a page |
-| Employees | all staff (HR edits) | Search 4,000 records by name or number, filter by status and post, add employees. The 201 file: profile, deployment, attendance (any month or dates: the duties that count for pay, the hours and what needs a look, or every log with its photo), licenses and documents (upload to the employee's S3 folder, verify what employees send from the app, with what Claude read on a LESP beside it: number, expiry, whether the name matches), government numbers (each view logged), pay rate, payslips, leave balances and history, certificates, app account (temporary passwords), assignment history (post, duty and shift, from when to when) |
-| Posts and clients | all staff (operations edits) | Posts with guards needed against assigned, commanders, the duty pattern (8, 12 or 24 hours), deploying guards on a shift and setting them to floating; the post's pay rule and hourly rates (payroll); client records |
+| Employees | all staff (HR edits) | Search 4,000 records by name or number, filter by status, type and post, add employees (with their type: security guard, supervisor, janitor or office staff). The 201 file: profile, deployment, attendance (any month or dates: the duties that count for pay, the hours and what needs a look, or every log with its photo), licenses and documents (upload to the employee's S3 folder, verify what employees send from the app, with what Claude read on a LESP beside it: number, expiry, whether the name matches), government numbers (each view logged), pay rate, payslips, leave balances and history, certificates, app account (temporary passwords), assignment history (post, duty and shift, from when to when) |
+| Posts and clients | all staff (operations edits) | Posts with guards needed against assigned, commanders, the duty pattern (8, 12 or 24 hours), deploying guards on a shift and setting them to floating; the post's pay rule and hourly rates (payroll), its minimum wage region and wage, and a warning when its rate is below it; client records |
 | Licenses and documents | all staff | Expired and expiring documents; field employees missing a document required for deployment |
 | Requests | HR, payroll, operations | Leave (commander endorses with a reliever, HR approves), certificates of employment (three-day due date, overdue flag, issue as PDF), contact detail changes (apply or decline), payroll concerns (answer) |
 | Attendance | all staff (HR adds by hand) | Time in and out from the app with the photo, the location check against the post and the server's time; filter by day, post, those needing a look, and those logged by the commander or by hand. A commander can log for a guard with no phone (the guard's photo, the commander's location, marked "By the commander"); HR can add a log by hand from the post's logbook, with the reason (no photo, marked "By hand", recorded in the audit log). The employee is told either way. **Post logbooks** (tab): a photo of a page of a post's written logbook, sent by HR, operations or the client; Claude copies each line and the database matches the names to the post's guards and compares each line with the app (matches, different, not in the app, name not matched); HR adds a duty the app missed (marked "From the logbook" for payroll to decide), corrects a misread line and marks the page checked ([SETUP step 12](supabase/SETUP.md)) |
@@ -113,7 +119,7 @@ made. No account or record was created.
 | Proposal requests | all staff | Companies asking for guards through the website: call, email, status, notes |
 | Users and roles | super admin | Staff accounts and roles, invitations with codes, temporary passwords |
 | Audit log | HR admin, super admin | Who changed what, and who viewed whose government numbers |
-| Settings | HR, operations, payroll | Areas, document types (expiry, reminders, what employees may upload, which S3 folder: 201 file, work requirements or LESP), leave types and credits; pay rules (formulas, night differential, duty days) and client rates (payroll edits) |
+| Settings | HR, operations, payroll | Areas (and each area's minimum wage region), document types (expiry, reminders, what employees may upload, which S3 folder: 201 file, work requirements or LESP), leave types and credits; employee types and their allowances; pay rules (formulas, night differential, duty days) and client rates; wages and premiums (each region's minimum wage, the tables of overtime, rest-day and holiday rates by area, night differential, the month from which each cutoff pays its own 13th month); the holiday calendar (payroll edits the pay settings) |
 | Guide and questions | everyone (clients: the Help tab) | How to use the whole system, written for the people who use it: the tour video (from YouTube, loaded only when played, with its chapters), the four parts and who can do what, then step-by-step guides for the HR portal, payroll, the client portal, the employee app and the website, each on a real screen with numbered markers that light up with their step, a "Watch it" link to that moment of the video, a search, and questions with short answers. The client portal has a Help tab with the client's part only |
 
 Notifications (top right) update live: new leave, certificate and detail requests, applications,
@@ -165,7 +171,36 @@ Each client pays its guards its own way, and each post has its own rate.
   10 PM to 6 AM* counts the hours actually worked then, as the Labor Code (Art. 86) does. Use it
   where shifts do not line up with 10 PM to 6 AM: a 3 PM to 11 PM guard is owed 1 hour by law.
 - **Rates** (the post's page; payroll edits): hourly rates from a date, so a new rate keeps the old
-  one for the months before it. A post without its own rate uses its client's rate (Settings).
+  one for the months before it. A post without its own rate uses its client's rate (Settings), and a
+  post with neither pays its region's minimum wage.
+- **Minimum wages** (Settings → Wages and premiums; payroll edits): each region's daily minimum wage
+  from each wage order. The basic rate of a post with no rate of its own is its region's wage ÷ 8
+  an hour, and it follows each new wage order. A post's region is its own, else its area's. An
+  employee type paid the minimum wage (janitors) gets it at any post, whatever the guards' rate
+  there. A post whose own rate is below its region's minimum wage is flagged on its page and in
+  Work out pay.
+- **Overtime, rest-day and holiday rates**: a table of percentages of the hourly rate, for the first
+  8 hours of a duty and for its overtime. The **Standard** table has the Labor Code's rates (overtime
+  125%; rest day and special day 130%, overtime 169%; special day on a rest day 150% and 195%;
+  regular holiday 200% and 260%; regular holiday on a rest day 260% and 338%) and covers every area;
+  payroll can make another table and pick the areas it covers (an area is in one table at most).
+  Night differential (10%) is one setting for every area.
+- **Holidays and rest days**: the holiday calendar (Settings → Holidays) has regular holidays and
+  special days, national or local to chosen areas; **Add the holidays set by law** fills a year's
+  fixed and computed ones (Holy Week, National Heroes Day), and payroll adds what the year's
+  proclamation declares. Each assignment has the guard's weekly **Rest day**, kept when the guard
+  moves posts. A duty on a holiday or a rest day is counted apart on the attendance sheet, and the
+  rule's lines `holiday_premium` and `restday_premium` pay what it earns on top of basic and overtime
+  pay at the area's table (a regular holiday: 100% more for the first 8 hours, 135% more than overtime
+  for the rest). The Standard rule has them; a client rule without them says so, with **Add the two
+  lines**, and Work out pay warns when holiday duties would be paid as ordinary days. Formulas can
+  also use `ot_rate`, `nd_rate`, `holiday_days`, `special_days` and `rest_days`.
+- **Employee types and allowances** (Settings → Employee types): security guard, supervisor, janitor
+  and office staff, or more. Security personnel count against the guards a post needs and need the
+  security license to be deployed (a janitor needs the other documents, not the LESP). Each type can
+  have allowances, the same in every area, as pesos a duty or once a cutoff: Bannuar's supervisory
+  allowance (SUP) for supervisors and supply allowance for janitors. They are not basic pay for the
+  13th month.
 - **Assignment history** (the employee's Deployment tab): every deployment records the post, the
   duty (8, 12 or 24 hours) and the shift. HR and operations can add or correct past stretches.
 - **Time in and out** (each cutoff's page): a time in and the time out after it (within 18 hours)
@@ -188,25 +223,40 @@ Each client pays its guards its own way, and each post has its own rate.
   for a cutoff whose time in and out is not in the system. Deduction lines in the rule (the demo's
   SSS, PhilHealth and Pag-IBIG) fill those columns; for tax and loans, download the result as a
   payroll file, add them and import it.
+- **13th month in each cutoff from October** (a setting, Wages and premiums): from the setting's
+  month, each payslip adds **13th month pay**, a twelfth of the basic pay it pays (the lines marked
+  "13th month", and paid leave), and keeps it with each stretch it was earned at; a cutoff across the
+  1st of October or the new year pays it for its October to December days only. The year's payout
+  then covers January to September.
 - **13th month** (Payroll → 13th month): a twelfth of the basic pay earned in the year (PD 851).
   *Released* is the basic pay on the year's published cutoffs, at the post it was earned at (from a
   payroll file without posts, shared among the guard's assignments by their days; a cutoff across
   the new year gives each year its own days). *Projected* covers the days no published cutoff
   covers yet: the rule's 13th month lines for the scheduled duty days at the rate in force (hourly
   rate × 8 hours × 26 days a month). The timeline draws released pay solid and projected days
-  outlined. A day a guard missed was not paid, so it lowers the 13th month. *Create the payout
-  cutoff* makes a 13th month cutoff with a line for each employee, to check and publish; the
-  projected days are included unless payroll unticks them. Bannuar's example, in the demo data:
-  DEMO-0001 at ₱100 an hour January to March (₱5,200), ₱90 April to October (₱10,920), both
-  released, and ₱150 from November (₱5,200, projected until those cutoffs are published) gets
-  ₱21,320.
+  outlined. A day a guard missed was not paid, so it lowers the 13th month. From October the
+  payout leaves out what each cutoff paid with its own pay (drawn slate on the timeline, and shown
+  apart) and projects only the payout's months; a cutoff published without its own 13th month (from
+  before the change, or a payroll file without the line) stays in the payout, so nothing is paid
+  twice or missed. *Create the payout cutoff* makes a 13th month cutoff with a line for each
+  employee, to check and publish; the projected days are included unless payroll unticks them.
+  Bannuar's example, in the demo data: DEMO-0001 at ₱100 an hour January to March (₱5,200) and ₱90
+  April to September (₱9,360) gets a payout of ₱14,560; October's cutoffs pay his ₱1,560 with his
+  pay, and November's and December's ₱2,600 each at ₱150, ₱21,320 for the year.
 
-**Not covered yet:** holiday and rest-day premiums, which need a holiday calendar (put them in the
-payroll file for now), and withholding tax and loans (from the payroll file).
+**Not covered yet:** pay for a regular holiday a guard did not work (100% for a daily-paid guard
+present or on paid leave the day before), a double holiday (300%), night differential at a
+holiday's rate (the night differential is 10% of the regular rate, as Bannuar asked), and withholding
+tax and loans: put them in the payroll file for now.
 
 **Updating a project that already runs the portal:** paste `supabase/schema.sql` into the SQL
-Editor again. It only adds; existing records stay, and every employee already at a post gets an open
-assignment from their hiring date. Then give each post (or client) an hourly rate. On a demo
+Editor again, just before the new version of the portal goes live: the new version needs it, and the
+version before may not work with it ([SETUP step 13](supabase/SETUP.md) says why for the pay
+settings). It only adds; existing records stay, and every employee already at a post gets an open
+assignment from their hiring date. Then give each post (or client) an hourly rate. For the pay
+settings (minimum wages, holidays, rest days, employee types and allowances, the 13th month from
+October), follow [SETUP step 13](supabase/SETUP.md): each area's region and its minimum wage, the
+year's holidays, the allowance amounts, the guards' rest days, and the premium lines in client rules. On a demo
 project, load the demo again as **Demo data** above describes (remove, seed, logins).
 
 ## Security, in short
@@ -243,7 +293,14 @@ the logins (each twice), the client login seeing its posts and its open cutoff b
 dates (the same duties payroll works from; staff, the employee, or the commander of the post); the
 post logbook (who may send and see a page, names matched and lines compared, a missed duty added
 once, what a client may not do) and the demo's logbook page; the reports (who may run which, the
-figures and totals). **499 passed.** The live project's upgrade was rehearsed
+figures and totals); the pay settings (who may read and change the minimum wages, tables of rates,
+holidays, settings, types and allowances; an area in one table at most; the standard table kept;
+rest days kept on a move; a janitor outside the guard count and the security license; the 13th
+month a cutoff paid kept out of the payout, with the setting on or off; an older database brought
+up to date: types, regions from the text typed before, the Standard rule's new lines). The demo's
+payslips, checked figure for figure, now carry holiday and rest-day premiums, SUP, the janitor at
+the minimum wage with her supply allowance, and the 13th month from October; DEMO-0001's payout is
+₱14,560 with ₱1,560 paid in October's cutoffs. **540 passed.** The live project's upgrade was rehearsed
 too: the previous `schema.sql` and demo, then the new `schema.sql` (the new seed then asks for
 `remove-demo.sql` first), `remove-demo.sql`, `seed-demo.sql` and the logins; `seed-check.mjs`
 passes on the result.
@@ -252,7 +309,13 @@ passes on the result.
 mistakes explained), the night differential for 8, 12 and 24-hour duties under both rules, rates
 by post and client, rate changes and separations, the attendance sheet, a cutoff's pay with paid
 leave and deduction lines, and the 13th month from released payroll with the rest projected
-(Bannuar's example, ₱21,320). **17 passed.**
+(Bannuar's example, ₱21,320); and the payroll adjustments: the basic rate falling back to the
+region's minimum wage (and a janitor always on it, a wage order mid-cutoff), the kind of day each
+duty fell on (national and local holidays, the rest day, a holiday on a rest day), the premiums at
+the Labor Code's rates and an area's own table (a regular holiday's 12-hour duty at ₱100 an hour
+earns ₱2,640: 200% and 260%), allowances by type (a duty, a cutoff), the 13th month in each cutoff
+from October (a cutoff across the 1st of October or the new year), and the payout for January to
+September with what the cutoffs paid apart. **27 passed.**
 
 **Certificate PDF text** (`npm run test:pdf`): the peso sign is written as PHP (the standard PDF
 fonts have no ₱), Latin-1 letters such as ñ stay, anything else is replaced. **2 passed.**
@@ -294,7 +357,16 @@ time and its photo from a signed link, correcting a line, adding the missed duty
 checked, sending a page as HR and as a client (who gets none of HR's controls), and a demo page
 drawn from its lines. The reports: each report with its filters and totals, the Excel file's rows,
 and the PDFs (the register's amounts written as 7,020.00, none cut, long column names wrapped).
-**286 passed, 0 console errors, and every request matches the schema.**
+The pay settings: the rule editor's warning and **Add the two lines** (the example's ₱1,340 holiday
+and ₱832 rest-day premiums), the post's minimum wage region, a rest day set on an assignment, the
+minimum wages by region (a wage order added), the standard table and a table for picked areas, the
+night differential and the 13th month month, the holidays (the ones set by law worked out for the
+year, a local holiday for an area), the employee types and their allowances, an area's region, the
+new tabs without sideways scroll on a laptop and a phone; Work out pay counting a special day on the
+guard's rest day, warning about a rule without premium lines, and paying a supervisor's holiday,
+rest days, SUP and November's 13th month; and the 13th month split (the payout January to September,
+a projected half-month, what the cutoffs paid as a slate bar).
+**316 passed, 0 console errors, and every request matches the schema.**
 
 The look and its reasons (the watch room, the duty clock, where glass and glow are allowed, motion
 and charts) are in [DESIGN.md](DESIGN.md).

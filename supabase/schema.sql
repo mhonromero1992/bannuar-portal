@@ -205,6 +205,43 @@ create table if not exists public.pay_rates (
 create unique index if not exists pay_rates_site_from on public.pay_rates (site_id, effective_from) where site_id is not null;
 create unique index if not exists pay_rates_client_from on public.pay_rates (client_id, effective_from) where client_id is not null;
 
+-- Wage regions, each with its minimum wage from each wage order (regional_wages, section 23). A post
+-- with no rate of its own, and no client rate, pays its region's minimum wage (the daily wage ÷ 8 an
+-- hour). A post's region is its own, else its area's. Payroll can add a region (or a part of one with
+-- its own wage, such as a province) in Settings.
+create table if not exists public.wage_regions (
+  id uuid primary key default gen_random_uuid(),
+  name text not null unique check (length(trim(name)) between 1 and 80),
+  sort_order integer not null default 100,
+  created_at timestamptz not null default now()
+);
+insert into public.wage_regions (name, sort_order) values
+  ('NCR (National Capital Region)', 10), ('CAR (Cordillera Administrative Region)', 20), ('Region I (Ilocos Region)', 30),
+  ('Region II (Cagayan Valley)', 40), ('Region III (Central Luzon)', 50), ('Region IV-A (CALABARZON)', 60),
+  ('MIMAROPA (Region IV-B)', 70), ('Region V (Bicol Region)', 80), ('Region VI (Western Visayas)', 90),
+  ('Region VII (Central Visayas)', 100), ('Region VIII (Eastern Visayas)', 110), ('Region IX (Zamboanga Peninsula)', 120),
+  ('Region X (Northern Mindanao)', 130), ('Region XI (Davao Region)', 140), ('Region XII (SOCCSKSARGEN)', 150),
+  ('Caraga (Region XIII)', 160), ('BARMM (Bangsamoro)', 170)
+on conflict (name) do nothing;
+do $$
+begin
+  -- the first run reads each area's and post's region from the text typed before: "Region I",
+  -- "Ilocos Region" or the whole name
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'areas' and column_name = 'wage_region_id') then
+    alter table public.areas add column wage_region_id uuid references public.wage_regions (id) on delete set null;
+    alter table public.sites add column if not exists wage_region_id uuid references public.wage_regions (id) on delete set null;
+    update public.areas a set wage_region_id = w.id from public.wage_regions w
+    where a.region is not null
+      and lower(trim(a.region)) in (lower(w.name), lower(split_part(w.name, ' (', 1)), lower(rtrim(split_part(w.name, ' (', 2), ')')));
+    -- a post keeps a region of its own only where it differs from its area's
+    update public.sites s set wage_region_id = w.id from public.wage_regions w
+    where s.region is not null
+      and lower(trim(s.region)) in (lower(w.name), lower(split_part(w.name, ' (', 1)), lower(rtrim(split_part(w.name, ' (', 2), ')')))
+      and w.id is distinct from (select a.wage_region_id from public.areas a where a.id = s.area_id);
+  end if;
+end $$;
+alter table public.sites add column if not exists wage_region_id uuid references public.wage_regions (id) on delete set null;
+
 -- Employees: the 201 file (guards and office staff)
 create table if not exists public.employees (
   id uuid primary key default gen_random_uuid(),
@@ -244,6 +281,39 @@ create table if not exists public.employees (
 );
 -- columns added after the first release (kept so older databases catch up when this file is re-run)
 alter table public.employees add column if not exists is_field boolean not null default true;
+
+-- Employee types: the kind of work, for pay and deployment. Security personnel (guards and
+-- supervisors) count against the guards a post needs and need the security license to be deployed.
+-- A type paid the minimum wage (janitors) gets its region's minimum wage whatever the post's rate.
+-- Each type's allowances (the supervisory allowance, the janitor's supply allowance) are in section 23.
+create table if not exists public.employee_types (
+  code text primary key check (code ~ '^[a-z][a-z0-9_]{0,31}$'),
+  name text not null unique check (length(trim(name)) between 1 and 60),
+  is_security boolean not null default true,
+  is_field boolean not null default true,   -- what a new employee of this type starts with
+  pay_basis text not null default 'post_rate' check (pay_basis in ('post_rate', 'minimum_wage')),
+  sort_order integer not null default 100,
+  is_active boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+insert into public.employee_types (code, name, is_security, is_field, pay_basis, sort_order) values
+  ('guard', 'Security guard', true, true, 'post_rate', 10),
+  ('supervisor', 'Supervisor', true, true, 'post_rate', 20),
+  ('janitor', 'Janitor', false, true, 'minimum_wage', 30),
+  ('office', 'Office staff', false, false, 'post_rate', 40)
+on conflict (code) do nothing;
+do $$
+begin
+  -- every employee has a type: the first run makes office staff and commanders theirs
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'employees' and column_name = 'employee_type') then
+    alter table public.employees add column employee_type text not null default 'guard' references public.employee_types (code) on update cascade;
+    update public.employees set employee_type = 'office' where not is_field;
+    update public.employees set employee_type = 'supervisor'
+    where is_field and position ~* '(commander|supervisor|officer[ -]in[ -]charge)';
+  end if;
+end $$;
+create index if not exists employees_type_idx on public.employees (employee_type);
 create index if not exists employees_site_idx on public.employees (site_id);
 create index if not exists employees_area_idx on public.employees (area_id);
 create index if not exists employees_status_idx on public.employees (status);
@@ -268,6 +338,9 @@ create table if not exists public.employee_assignments (
 );
 create index if not exists employee_assignments_employee_idx on public.employee_assignments (employee_id, start_date);
 create index if not exists employee_assignments_site_idx on public.employee_assignments (site_id);
+-- the guard's weekly rest day at this assignment (0 Sunday to 6 Saturday; none: no set rest day). A
+-- duty on that weekday earns the rest-day rate of the post's area (section 23).
+alter table public.employee_assignments add column if not exists rest_day smallint check (rest_day between 0 and 6);
 
 -- Pay rates (payroll and HR only, plus the employee)
 create table if not exists public.employee_compensation (
@@ -506,9 +579,10 @@ create table if not exists public.payslips (
 );
 create index if not exists payslips_employee_idx on public.payslips (employee_id);
 -- What the 13th month counts (PD 851: a twelfth of the basic pay earned in the year) and the posts it
--- was earned at, [{site_id, post, from, to, rate, days, leave_days, basic}]. Payslips worked out in the
--- portal carry both. For one from a payroll file without them, its basic pay counts, shared among the
--- guard's assignments in the cutoff by their days.
+-- was earned at, [{site_id, post, from, to, rate, days, leave_days, basic, thirteenth}], where
+-- thirteenth is the 13th month the payslip already paid for that stretch (from October, section 23).
+-- Payslips worked out in the portal carry both. For one from a payroll file without them, its basic
+-- pay counts, shared among the guard's assignments in the cutoff by their days.
 alter table public.payslips
   add column if not exists thirteenth_basic numeric(12, 2),
   add column if not exists posts_detail jsonb not null default '[]'::jsonb;
@@ -1224,7 +1298,8 @@ declare
 begin
   if tg_op in ('UPDATE', 'DELETE') then v_old := to_jsonb(old); end if;
   if tg_op in ('UPDATE', 'INSERT') then v_new := to_jsonb(new); end if;
-  v_id := coalesce(v_new ->> 'id', v_old ->> 'id', v_new ->> 'employee_id', v_old ->> 'employee_id', v_new ->> 'user_id', v_old ->> 'user_id', v_new ->> 'email', v_old ->> 'email');
+  v_id := coalesce(v_new ->> 'id', v_old ->> 'id', v_new ->> 'employee_id', v_old ->> 'employee_id', v_new ->> 'user_id', v_old ->> 'user_id', v_new ->> 'email', v_old ->> 'email',
+                   v_new ->> 'code', v_old ->> 'code');
 
   if masked then
     -- keep only the last three characters of government numbers in the trail
@@ -1734,12 +1809,13 @@ begin
 end $$;
 
 -- A change of post closes the open assignment and opens one at the new post (from the hiring date
--- for a new employee, from today otherwise), on the post's duty pattern. Assignments planned from
--- that day on are replaced.
+-- for a new employee, from today otherwise), on the post's duty pattern and the rest day the guard
+-- had before. Assignments planned from that day on are replaced.
 create or replace function public.employees_record_assignment() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
   v_from date := public.manila_today();
+  v_rest smallint;
 begin
   if tg_op = 'UPDATE' and new.site_id is not distinct from old.site_id then
     return null;
@@ -1747,12 +1823,15 @@ begin
   if tg_op = 'INSERT' then
     v_from := coalesce(new.date_hired, v_from);
   end if;
+  -- (today's own assignment counts, for a second move the same day)
+  select a.rest_day into v_rest from public.employee_assignments a
+  where a.employee_id = new.id and a.start_date <= v_from order by a.start_date desc limit 1;
   delete from public.employee_assignments where employee_id = new.id and start_date >= v_from;
   update public.employee_assignments set end_date = v_from - 1
   where employee_id = new.id and start_date < v_from and (end_date is null or end_date >= v_from);
   if new.site_id is not null then
-    insert into public.employee_assignments (employee_id, site_id, start_date, duty_hours, shift_start)
-    select new.id, s.id, v_from, s.duty_hours, s.first_shift_start from public.sites s where s.id = new.site_id;
+    insert into public.employee_assignments (employee_id, site_id, start_date, duty_hours, shift_start, rest_day)
+    select new.id, s.id, v_from, s.duty_hours, s.first_shift_start, v_rest from public.sites s where s.id = new.site_id;
   end if;
   return null;
 end $$;
@@ -1985,6 +2064,8 @@ cross join public.document_types dt
 left join public.sites s on s.id = e.site_id
 where dt.required_for_deployment and dt.is_active
   and e.is_field
+  -- the security license only for security personnel: a janitor needs the rest, not the LESP
+  and (dt.category <> 'license' or exists (select 1 from public.employee_types t where t.code = e.employee_type and t.is_security))
   and e.status in ('active', 'floating', 'on_leave', 'suspended')
   and not exists (
     select 1 from public.employee_documents d
@@ -1995,7 +2076,8 @@ create or replace view public.site_staffing with (security_invoker = true) as
 select s.id, s.name, s.code, s.client_id, c.name as client_name, s.area_id, a.name as area_name,
        s.city, s.province, s.guards_required, s.is_active,
        (select count(*) from public.employees e
-         where e.site_id = s.id and e.status in ('active', 'on_leave', 'suspended'))::int as guards_assigned,
+         where e.site_id = s.id and e.status in ('active', 'on_leave', 'suspended')
+           and exists (select 1 from public.employee_types t where t.code = e.employee_type and t.is_security))::int as guards_assigned,
        (select count(*) from public.site_supervisors ss where ss.site_id = s.id)::int as supervisors
 from public.sites s
 left join public.clients c on c.id = s.client_id
@@ -2904,7 +2986,8 @@ begin
           'post', left(coalesce(x ->> 'post', ''), 200),
           'from', (x ->> 'from')::date, 'to', (x ->> 'to')::date,
           'rate', round(coalesce((x ->> 'rate')::numeric, 0), 2), 'days', round(coalesce((x ->> 'days')::numeric, 0), 2),
-          'leave_days', round(coalesce((x ->> 'leave_days')::numeric, 0), 2), 'basic', round(coalesce((x ->> 'basic')::numeric, 0), 2)))
+          'leave_days', round(coalesce((x ->> 'leave_days')::numeric, 0), 2), 'basic', round(coalesce((x ->> 'basic')::numeric, 0), 2),
+          'thirteenth', round(coalesce((x ->> 'thirteenth')::numeric, 0), 2)))
         from jsonb_array_elements(case when jsonb_typeof(rec -> 'posts_detail') = 'array' then rec -> 'posts_detail' else '[]'::jsonb end) x
         where jsonb_typeof(x) = 'object'
       ), '[]'::jsonb);
@@ -3881,12 +3964,15 @@ update public.document_types set ai_check = (code = 'SECURITY_LICENSE') where ai
 alter table public.document_types alter column ai_check set default false;
 alter table public.document_types alter column ai_check set not null;
 
--- The agency-wide pay rule: Labor Code overtime (125%) and night differential (10%)
+-- The agency-wide pay rule: overtime at the area's rate (Labor Code: 125%), night differential at the
+-- setting (10%), and the holiday and rest-day premiums of the area's table (section 23)
 insert into public.pay_rules (id, client_id, name, is_default, regular_hours, night_diff, night_diff_hours, days_per_month, formulas, notes)
 values ('00000000-0000-4000-8000-0000000000a1', null, 'Standard', true, 8, 'last_shift', 8, 26, '[
   {"code": "basic", "label": "Basic pay", "formula": "rate * regular_hours", "kind": "earning", "thirteenth": true},
-  {"code": "overtime", "label": "Overtime pay", "formula": "rate * 125% * overtime_hours", "kind": "earning", "thirteenth": false},
-  {"code": "night_diff", "label": "Night differential", "formula": "rate * 10% * night_hours", "kind": "earning", "thirteenth": false}
+  {"code": "overtime", "label": "Overtime pay", "formula": "rate * ot_rate * overtime_hours", "kind": "earning", "thirteenth": false},
+  {"code": "night_diff", "label": "Night differential", "formula": "rate * nd_rate * night_hours", "kind": "earning", "thirteenth": false},
+  {"code": "holiday", "label": "Holiday premium", "formula": "holiday_premium", "kind": "earning", "thirteenth": false},
+  {"code": "rest_day", "label": "Rest day premium", "formula": "restday_premium", "kind": "earning", "thirteenth": false}
 ]'::jsonb, 'Used by every post whose client has no rule of its own.')
 on conflict (id) do nothing;
 
@@ -5514,11 +5600,18 @@ end $$;
 -- employee and post, the basic pay and the days it covers. A cutoff across the new year (Dec 26 to
 -- Jan 10) gives each year the pay of its own days. The portal adds the days no released cutoff
 -- covers yet as projected, from the assignments, and says so.
+-- From October (pay_settings, section 23) each cutoff pays a twelfth of its own basic pay: a stretch
+-- whose payslip already paid its 13th month (posts_detail's "thirteenth", or a "13th month" line on a
+-- payroll file) is left out of the payout and returned under "paid" instead. A cutoff published
+-- without it (one from before the change) stays in the payout, so nothing is paid twice or lost.
+-- "payout" is the part of the year the payout covers, where the portal projects days not paid yet.
 create or replace function public.thirteenth_month_released(p_year integer) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
   v_from date := make_date(p_year, 1, 1);
   v_to date := make_date(p_year, 12, 31);
+  v_month smallint := (select s.thirteenth_cutoff_month from public.pay_settings s limit 1);
+  v_upto date := case when v_month is null then make_date(p_year, 12, 31) else make_date(p_year, v_month, 1) - 1 end;
 begin
   if not public.is_payroll() then
     raise exception 'Only payroll sees this' using errcode = '42501';
@@ -5530,30 +5623,31 @@ begin
       where p.status = 'published' and p.kind = 'regular' and p.period_start <= v_to and p.period_end >= v_from
     ), slips as (
       select s.id, s.employee_id, s.payroll_period_id, s.posts_detail, coalesce(s.thirteenth_basic, s.basic_pay) as basic,
-             r.period_start, r.period_end
+             r.period_start, r.period_end,
+             coalesce((select sum((x ->> 'amount')::numeric) from jsonb_array_elements(s.earnings_detail) x
+                       where x ->> 'label' ~* '^\s*13th[ -]month'), 0) as paid
       from public.payslips s join released r on r.id = s.payroll_period_id
     ), pieces as (
-      -- worked out in the portal: each post and its days
+      -- worked out in the portal: each post and its days, and the 13th month paid for them
       select s.employee_id, s.payroll_period_id, nullif(x ->> 'site_id', '')::uuid as site_id, nullif(x ->> 'post', '') as post,
              greatest(coalesce((x ->> 'from')::date, s.period_start), s.period_start) as p_from,
              least(coalesce((x ->> 'to')::date, s.period_end), s.period_end) as p_to,
-             coalesce((x ->> 'basic')::numeric, 0) as basic
+             coalesce((x ->> 'basic')::numeric, 0) as basic, coalesce((x ->> 'thirteenth')::numeric, 0) as paid
       from slips s cross join lateral jsonb_array_elements(s.posts_detail) x
       where jsonb_array_length(s.posts_detail) > 0
       union all
       -- from a payroll file: shared among the cutoff's assignments by their days
       select s.employee_id, s.payroll_period_id, a.site_id, null,
              greatest(a.start_date, s.period_start), least(coalesce(a.end_date, s.period_end), s.period_end),
-             s.basic * (least(coalesce(a.end_date, s.period_end), s.period_end) - greatest(a.start_date, s.period_start) + 1)
-               / sum(least(coalesce(a.end_date, s.period_end), s.period_end) - greatest(a.start_date, s.period_start) + 1)
-                   over (partition by s.id)
+             s.basic * d.n / sum(d.n) over (partition by s.id), s.paid * d.n / sum(d.n) over (partition by s.id)
       from slips s
       join public.employee_assignments a on a.employee_id = s.employee_id
         and a.start_date <= s.period_end and coalesce(a.end_date, s.period_end) >= s.period_start
+      cross join lateral (select (least(coalesce(a.end_date, s.period_end), s.period_end) - greatest(a.start_date, s.period_start) + 1)::numeric as n) d
       where jsonb_array_length(s.posts_detail) = 0
       union all
       -- no posts named and no assignment then: counted, with no post
-      select s.employee_id, s.payroll_period_id, null, null, s.period_start, s.period_end, s.basic
+      select s.employee_id, s.payroll_period_id, null, null, s.period_start, s.period_end, s.basic, s.paid
       from slips s
       where jsonb_array_length(s.posts_detail) = 0
         and not exists (select 1 from public.employee_assignments a where a.employee_id = s.employee_id
@@ -5561,22 +5655,34 @@ begin
     ), in_year as (  -- the share of each piece's days that fall in the year
       select employee_id, payroll_period_id, site_id, post,
              greatest(p_from, v_from) as d_from, least(p_to, v_to) as d_to,
-             basic * (least(p_to, v_to) - greatest(p_from, v_from) + 1) / (p_to - p_from + 1) as basic
+             basic * (least(p_to, v_to) - greatest(p_from, v_from) + 1) / (p_to - p_from + 1) as basic,
+             paid * (least(p_to, v_to) - greatest(p_from, v_from) + 1) / (p_to - p_from + 1) as paid
       from pieces
       where p_to >= p_from and p_from <= v_to and p_to >= v_from
-    ), per_post as (
+    ), per_post as (  -- the payout: stretches that did not pay their own 13th month
       select r.employee_id, r.site_id, coalesce(max(st.name), max(r.post), 'No post') as post,
              min(r.d_from) as d_from, max(r.d_to) as d_to, round(sum(r.basic), 2) as basic,
              count(distinct r.payroll_period_id) as cutoffs
       from in_year r left join public.sites st on st.id = r.site_id
+      where r.paid = 0
       group by r.employee_id, r.site_id
+    ), paid as (  -- the 13th month each cutoff paid with its own pay
+      select r.employee_id, round(sum(r.paid), 2) as amount, round(sum(r.basic), 2) as basic,
+             count(distinct r.payroll_period_id) as cutoffs, min(r.d_from) as d_from, max(r.d_to) as d_to
+      from in_year r
+      where r.paid <> 0
+      group by r.employee_id
     )
     select jsonb_build_object(
       'cutoffs', coalesce((select jsonb_agg(jsonb_build_object('from', greatest(period_start, v_from), 'to', least(period_end, v_to))
                                             order by period_start) from released), '[]'::jsonb),
+      'payout', jsonb_build_object('from', v_from, 'to', v_upto),
       'rows', coalesce((select jsonb_agg(jsonb_build_object(
           'employee_id', pp.employee_id, 'site_id', pp.site_id, 'post', pp.post, 'from', pp.d_from, 'to', pp.d_to,
-          'basic', pp.basic, 'cutoffs', pp.cutoffs) order by pp.employee_id, pp.d_from) from per_post pp where pp.basic <> 0), '[]'::jsonb)
+          'basic', pp.basic, 'cutoffs', pp.cutoffs) order by pp.employee_id, pp.d_from) from per_post pp where pp.basic <> 0), '[]'::jsonb),
+      'paid', coalesce((select jsonb_agg(jsonb_build_object(
+          'employee_id', x.employee_id, 'amount', x.amount, 'basic', x.basic, 'cutoffs', x.cutoffs, 'from', x.d_from, 'to', x.d_to)
+          order by x.employee_id) from paid x), '[]'::jsonb)
     )
   );
 end $$;
@@ -6146,3 +6252,256 @@ revoke execute on function public.report_attendance(date, date, uuid, uuid), pub
   public.report_contributions(date) from public, anon;
 grant execute on function public.report_attendance(date, date, uuid, uuid), public.report_cutoff_coverage(uuid),
   public.report_contributions(date) to authenticated;
+
+-- -------------------------------------------------------------------------------------
+-- 23. Pay settings: minimum wages by region, holiday and rest-day rates by area, the holiday
+--     calendar, allowances by employee type, and the 13th month in each cutoff from October
+-- -------------------------------------------------------------------------------------
+-- Bannuar's payroll rules (November 2026), worked out by the portal's pay engine (src/lib/pay.ts):
+--   * the basic rate is the minimum wage of the post's region (its daily wage ÷ 8 an hour) unless
+--     payroll gives the post or its client a rate of its own; a type paid the minimum wage (janitors)
+--     always gets it;
+--   * a standard table of overtime, rest-day and holiday percentages covers every area, and payroll
+--     can make other tables for the areas it picks. Night differential and the supervisory allowance
+--     are one setting for every area;
+--   * a duty on a holiday (from the calendar: national, or local to some areas) or on the guard's rest
+--     day (a weekday on the assignment, section 2) earns its table's rate; the pay rule's lines put the
+--     premium on the payslip (the names holiday_premium and restday_premium);
+--   * the 13th month: from October (a setting) each cutoff pays a twelfth of its own basic pay, and
+--     the year's payout covers January to September (thirteenth_month_released, section 20).
+
+create table if not exists public.regional_wages (
+  id uuid primary key default gen_random_uuid(),
+  wage_region_id uuid not null references public.wage_regions (id) on delete cascade,
+  effective_from date not null,
+  daily_wage numeric(10, 2) not null check (daily_wage > 0 and daily_wage < 100000),
+  wage_order text check (length(wage_order) <= 80),
+  created_by uuid references auth.users (id) on delete set null default auth.uid(),
+  created_at timestamptz not null default now(),
+  unique (wage_region_id, effective_from)
+);
+
+-- Overtime, rest-day and holiday pay, as a percentage of the hourly rate for the first 8 hours of a
+-- duty and for its overtime. The defaults are the Labor Code's (Arts. 87, 93 and 94, and DOLE's
+-- handbook on statutory monetary benefits). The standard table covers every area no other table
+-- names; an area is in one table at most.
+create table if not exists public.premium_rates (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (length(trim(name)) between 1 and 80),
+  is_default boolean not null default false,
+  area_ids uuid[] not null default '{}',
+  overtime numeric(6, 2) not null default 125,
+  rest_day numeric(6, 2) not null default 130,
+  rest_day_ot numeric(6, 2) not null default 169,
+  special_day numeric(6, 2) not null default 130,
+  special_day_ot numeric(6, 2) not null default 169,
+  special_rest_day numeric(6, 2) not null default 150,
+  special_rest_day_ot numeric(6, 2) not null default 195,
+  holiday numeric(6, 2) not null default 200,
+  holiday_ot numeric(6, 2) not null default 260,
+  holiday_rest_day numeric(6, 2) not null default 260,
+  holiday_rest_day_ot numeric(6, 2) not null default 338,
+  notes text check (length(notes) <= 500),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (least(overtime, rest_day, rest_day_ot, special_day, special_day_ot, special_rest_day, special_rest_day_ot,
+               holiday, holiday_ot, holiday_rest_day, holiday_rest_day_ot) >= 100
+     and greatest(overtime, rest_day, rest_day_ot, special_day, special_day_ot, special_rest_day, special_rest_day_ot,
+                  holiday, holiday_ot, holiday_rest_day, holiday_rest_day_ot) <= 1000)
+);
+create unique index if not exists premium_rates_one_default on public.premium_rates ((true)) where is_default;
+
+-- The holiday calendar: regular holidays and special (non-working) days, for every area, or for the
+-- areas named (a local holiday, such as a province's founding day)
+create table if not exists public.holidays (
+  id uuid primary key default gen_random_uuid(),
+  day date not null,
+  name text not null check (length(trim(name)) between 1 and 120),
+  kind text not null check (kind in ('regular', 'special')),
+  area_ids uuid[] not null default '{}',
+  created_by uuid references auth.users (id) on delete set null default auth.uid(),
+  created_at timestamptz not null default now(),
+  unique (day, name)
+);
+create index if not exists holidays_day_idx on public.holidays (day);
+
+-- One row: the night differential for every area, and the month from which each cutoff pays its own
+-- share of the 13th month (none: all of it in the year's payout)
+create table if not exists public.pay_settings (
+  id boolean primary key default true check (id),
+  night_diff_pct numeric(5, 2) not null default 10 check (night_diff_pct between 0 and 100),
+  thirteenth_cutoff_month smallint default 10 check (thirteenth_cutoff_month between 1 and 12),
+  updated_by uuid references auth.users (id) on delete set null,
+  updated_at timestamptz not null default now()
+);
+
+-- What an employee type earns on top, the same in every area: a peso amount for each duty, or once in
+-- a cutoff with any duty. On the payslip under its own name; not basic pay for the 13th month.
+create table if not exists public.type_allowances (
+  id uuid primary key default gen_random_uuid(),
+  employee_type text not null references public.employee_types (code) on delete cascade on update cascade,
+  code text not null check (code ~ '^[a-z][a-z0-9_]{0,31}$'),
+  label text not null check (length(trim(label)) between 1 and 60),
+  amount numeric(10, 2) not null default 0 check (amount >= 0 and amount < 100000),
+  per text not null default 'duty' check (per in ('duty', 'cutoff')),
+  note text check (length(note) <= 200),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (employee_type, code)
+);
+
+-- An area in two tables would pay two ways: refused, naming the area. The standard table covers the
+-- rest, so it names none and stays.
+create or replace function public.premium_rates_before_write() returns trigger
+language plpgsql set search_path = '' as $$
+declare
+  v_area text;
+begin
+  new.name := trim(new.name);
+  if tg_op = 'UPDATE' and old.is_default and not new.is_default then
+    raise exception 'The standard table stays the standard. Change its rates instead.' using errcode = 'P0001';
+  end if;
+  new.area_ids := case when new.is_default then '{}'
+                       else coalesce((select array_agg(distinct x order by x) from unnest(new.area_ids) x where x is not null), '{}') end;
+  select a.name into v_area
+  from public.premium_rates p cross join lateral unnest(p.area_ids) x join public.areas a on a.id = x
+  where p.id <> new.id and x = any (new.area_ids)
+  order by a.name limit 1;
+  if v_area is not null then
+    raise exception '% is already in another table of rates. Take it out of that one first.', v_area using errcode = '23505';
+  end if;
+  return new;
+end $$;
+
+create or replace function public.premium_rates_before_delete() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if old.is_default then
+    raise exception 'The standard table cannot be deleted. Change its rates instead.' using errcode = 'P0001';
+  end if;
+  return old;
+end $$;
+
+create or replace function public.holidays_before_write() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.name := trim(new.name);
+  new.area_ids := coalesce((select array_agg(distinct x order by x) from unnest(new.area_ids) x where x is not null), '{}');
+  return new;
+end $$;
+
+create or replace function public.pay_settings_before_write() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.updated_by := auth.uid();
+  return new;
+end $$;
+
+create or replace function public.type_allowances_before_write() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  new.label := trim(new.label);
+  new.note := nullif(trim(coalesce(new.note, '')), '');
+  return new;
+end $$;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['premium_rates', 'pay_settings', 'type_allowances', 'employee_types'] loop
+    execute format('drop trigger if exists set_updated_at on public.%I', t);
+    execute format('create trigger set_updated_at before update on public.%I for each row execute function public.set_updated_at()', t);
+  end loop;
+  foreach t in array array['wage_regions', 'regional_wages', 'premium_rates', 'holidays', 'pay_settings', 'type_allowances', 'employee_types'] loop
+    execute format('drop trigger if exists audit on public.%I', t);
+    execute format('create trigger audit after insert or update or delete on public.%I for each row execute function public.audit_row_change()', t);
+  end loop;
+  drop trigger if exists premium_rates_before_write on public.premium_rates;
+  create trigger premium_rates_before_write before insert or update on public.premium_rates
+    for each row execute function public.premium_rates_before_write();
+  drop trigger if exists premium_rates_before_delete on public.premium_rates;
+  create trigger premium_rates_before_delete before delete on public.premium_rates
+    for each row execute function public.premium_rates_before_delete();
+  drop trigger if exists holidays_before_write on public.holidays;
+  create trigger holidays_before_write before insert or update on public.holidays
+    for each row execute function public.holidays_before_write();
+  drop trigger if exists pay_settings_before_write on public.pay_settings;
+  create trigger pay_settings_before_write before insert or update on public.pay_settings
+    for each row execute function public.pay_settings_before_write();
+  drop trigger if exists type_allowances_before_write on public.type_allowances;
+  create trigger type_allowances_before_write before insert or update on public.type_allowances
+    for each row execute function public.type_allowances_before_write();
+end $$;
+
+-- Staff read the pay settings (the portal shows them beside the rules); payroll keeps them. HR and
+-- payroll keep the employee types. Guards and clients see none of it.
+do $$
+declare
+  r record;
+begin
+  for r in select policyname, tablename from pg_policies where schemaname = 'public' and tablename in
+      ('wage_regions', 'regional_wages', 'premium_rates', 'holidays', 'pay_settings', 'type_allowances', 'employee_types') loop
+    execute format('drop policy if exists %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end $$;
+alter table public.wage_regions enable row level security;
+alter table public.regional_wages enable row level security;
+alter table public.premium_rates enable row level security;
+alter table public.holidays enable row level security;
+alter table public.pay_settings enable row level security;
+alter table public.type_allowances enable row level security;
+alter table public.employee_types enable row level security;
+create policy "staff read wage regions" on public.wage_regions for select to authenticated using ((select public.is_staff()));
+create policy "payroll manages wage regions" on public.wage_regions for all to authenticated
+  using ((select public.is_payroll())) with check ((select public.is_payroll()));
+create policy "staff read regional wages" on public.regional_wages for select to authenticated using ((select public.is_staff()));
+create policy "payroll manages regional wages" on public.regional_wages for all to authenticated
+  using ((select public.is_payroll())) with check ((select public.is_payroll()));
+create policy "staff read premium rates" on public.premium_rates for select to authenticated using ((select public.is_staff()));
+create policy "payroll manages premium rates" on public.premium_rates for all to authenticated
+  using ((select public.is_payroll())) with check ((select public.is_payroll()));
+create policy "staff read holidays" on public.holidays for select to authenticated using ((select public.is_staff()));
+create policy "payroll manages holidays" on public.holidays for all to authenticated
+  using ((select public.is_payroll())) with check ((select public.is_payroll()));
+create policy "staff read pay settings" on public.pay_settings for select to authenticated using ((select public.is_staff()));
+create policy "payroll changes pay settings" on public.pay_settings for update to authenticated
+  using ((select public.is_payroll())) with check ((select public.is_payroll()));
+create policy "staff read allowances" on public.type_allowances for select to authenticated using ((select public.is_staff()));
+create policy "payroll manages allowances" on public.type_allowances for all to authenticated
+  using ((select public.is_payroll())) with check ((select public.is_payroll()));
+create policy "staff read employee types" on public.employee_types for select to authenticated using ((select public.is_staff()));
+create policy "HR and payroll manage employee types" on public.employee_types for all to authenticated
+  using ((select public.is_hr()) or (select public.is_payroll())) with check ((select public.is_hr()) or (select public.is_payroll()));
+revoke all on public.wage_regions, public.regional_wages, public.premium_rates, public.holidays, public.pay_settings,
+  public.type_allowances, public.employee_types from public, anon, authenticated;
+grant select, insert, update, delete on public.wage_regions, public.regional_wages, public.premium_rates, public.holidays,
+  public.type_allowances, public.employee_types to authenticated;
+grant select, update on public.pay_settings to authenticated;
+
+-- Reference data: the standard table at the Labor Code's rates, the settings, and the two allowances
+-- Bannuar named (amounts set by payroll; nothing is paid while they are 0)
+insert into public.premium_rates (id, name, is_default, notes)
+values ('00000000-0000-4000-8000-0000000000b1', 'Standard', true, 'The Labor Code''s rates. Covers every area no other table names.')
+on conflict (id) do nothing;
+insert into public.pay_settings (id) values (true) on conflict (id) do nothing;
+insert into public.type_allowances (id, employee_type, code, label, amount, per) values
+  ('00000000-0000-4000-8000-0000000000c1', 'supervisor', 'sup', 'Supervisory allowance (SUP)', 0, 'duty'),
+  ('00000000-0000-4000-8000-0000000000c2', 'janitor', 'supply_allowance', 'Supply allowance', 0, 'duty')
+on conflict do nothing;
+
+-- The Standard rule from before these settings (three lines, 125% and 10% written in) takes the
+-- overtime rate of each area, the night differential setting, and the holiday and rest-day lines.
+-- A rule payroll has changed is left as it is.
+update public.pay_rules set formulas = '[
+  {"code": "basic", "label": "Basic pay", "formula": "rate * regular_hours", "kind": "earning", "thirteenth": true},
+  {"code": "overtime", "label": "Overtime pay", "formula": "rate * ot_rate * overtime_hours", "kind": "earning", "thirteenth": false},
+  {"code": "night_diff", "label": "Night differential", "formula": "rate * nd_rate * night_hours", "kind": "earning", "thirteenth": false},
+  {"code": "holiday", "label": "Holiday premium", "formula": "holiday_premium", "kind": "earning", "thirteenth": false},
+  {"code": "rest_day", "label": "Rest day premium", "formula": "restday_premium", "kind": "earning", "thirteenth": false}
+]'::jsonb
+where id = '00000000-0000-4000-8000-0000000000a1' and formulas = '[
+  {"code": "basic", "label": "Basic pay", "formula": "rate * regular_hours", "kind": "earning", "thirteenth": true},
+  {"code": "overtime", "label": "Overtime pay", "formula": "rate * 125% * overtime_hours", "kind": "earning", "thirteenth": false},
+  {"code": "night_diff", "label": "Night differential", "formula": "rate * 10% * night_hours", "kind": "earning", "thirteenth": false}
+]'::jsonb;

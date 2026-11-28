@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { errorText, fmtDate, fmtMoney, todayManila } from '../lib/format';
-import { roundTo, thirteenthFromPayroll, toCsv, uncovered, type ThirteenthRow } from '../lib/pay';
+import { addDays, roundTo, thirteenthFromPayroll, toCsv, uncovered, type ThirteenthRow } from '../lib/pay';
 import { downloadFile, loadPayInputs, loadPeople, loadReleased, savePayslips } from '../lib/payData';
 import { Dialog, Empty, ErrorState, Loading, PageHead, Search, SelectField, Tabs, TextField, useDebounced, useToast } from '../ui/kit';
 import { ThirteenthTimeline } from './thirteenthTimeline';
@@ -18,7 +18,9 @@ const span = (g: { from: string; to: string }) => (g.from === g.to ? dayMonth(g.
 /**
  * 13th month pay for a year (PD 851): a twelfth of the basic pay earned. What published cutoffs
  * released counts first, post by post; the days no published cutoff covers yet are projected from the
- * assignments, marked as projected, so the payout on 24 December can be complete.
+ * assignments, marked as projected, so the payout on 24 December can be complete. From October (a
+ * setting) each cutoff pays its own share, so the payout covers January to September and what the
+ * cutoffs paid is shown apart.
  */
 export default function ThirteenthMonth() {
   const thisYear = Number(todayManila().slice(0, 4));
@@ -44,8 +46,8 @@ export default function ThirteenthMonth() {
       const known = new Set(d.people.map((p) => p.id));
       const missing = [...new Set(released.rows.map((r) => r.employee_id))].filter((id) => !known.has(id));
       const people = missing.length ? [...d.people, ...(await loadPeople('id', missing))] : d.people;
-      const list = thirteenthFromPayroll(year, released, people, d.assignments, d.posts, d.rules, d.rates).sort((a, b) => a.person.name.localeCompare(b.person.name));
-      return { list, cutoffs: released.cutoffs, gaps: uncovered(year, released.cutoffs) };
+      const list = thirteenthFromPayroll(year, released, people, d.assignments, d.posts, d.rules, d.rates, d.ctx).sort((a, b) => a.person.name.localeCompare(b.person.name));
+      return { list, cutoffs: released.cutoffs, gaps: uncovered(year, released.cutoffs, released.payout?.to), payoutTo: released.payout?.to ?? `${year}-12-31` };
     },
     // another year keeps the last one on screen, dimmed, until it arrives
     placeholderData: (prev) => prev,
@@ -55,20 +57,26 @@ export default function ThirteenthMonth() {
   const rows = useMemo(() => all.filter((r) => !s || r.person.name.toLowerCase().includes(s) || r.person.employee_no.toLowerCase().includes(s)), [all, s]);
   const ready = all.filter((r) => !r.problems.length && r.amount > 0);
   const blocked = all.filter((r) => r.problems.length);
-  const add = (key: 'amount' | 'released' | 'projected') => all.filter((r) => !r.problems.length).reduce((t, r) => t + r[key], 0);
+  const add = (key: 'amount' | 'released' | 'projected' | 'in_cutoffs') => all.filter((r) => !r.problems.length).reduce((t, r) => t + r[key], 0);
   const cutoffs = q.data?.cutoffs ?? [];
   const gaps = q.data?.gaps ?? [];
+  // from October each cutoff pays its own share: the payout covers the months before
+  const payoutTo = q.data?.payoutTo ?? `${year}-12-31`;
+  const split = payoutTo < `${year}-12-31`;
+  const inCutoffs = all.some((r) => r.in_cutoffs > 0);
   const csv = () => toCsv(all.flatMap((r) => r.pieces.map((p) => ({
-    employee_no: r.person.employee_no, name: r.person.name, source: p.kind, post: p.post, from: p.from, to: p.to,
-    published_cutoffs: p.kind === 'released' ? p.cutoffs : '', hourly_rate: p.rate ?? '', scheduled_duty_days: p.kind === 'projected' ? roundTo(p.days, 2) : '',
-    basic_pay: p.basic, thirteenth_month: p.share, employee_total: r.amount, problem: p.problem ?? '',
+    employee_no: r.person.employee_no, name: r.person.name, source: p.kind === 'in_cutoff' ? 'paid with the cutoffs' : p.kind, post: p.post, from: p.from, to: p.to,
+    published_cutoffs: p.kind === 'projected' ? '' : p.cutoffs, hourly_rate: p.rate ?? '', scheduled_duty_days: p.kind === 'projected' ? roundTo(p.days, 2) : '',
+    basic_pay: p.basic, thirteenth_month: p.share, payout: r.amount, paid_with_cutoffs: r.in_cutoffs, problem: p.problem ?? '',
   }))));
   return (
     <>
       <Link className="back" to="/payroll">← Payroll</Link>
       <PageHead
         title="13th month pay"
-        intro="A twelfth of the basic pay earned in the year (PD 851): what published cutoffs paid, post by post, plus the days no published cutoff covers yet, projected from each guard's assignment. Due on or before 24 December."
+        intro={split
+          ? `A twelfth of the basic pay earned in the year (PD 851). From ${dayMonth(addDays(payoutTo, 1))}, each cutoff pays its own share with the pay; the payout covers ${dayMonth(`${year}-01-01`)} to ${dayMonth(payoutTo)}: what published cutoffs paid, post by post, plus the days not paid yet, projected from each guard's assignment. Due on or before 24 December.`
+          : 'A twelfth of the basic pay earned in the year (PD 851): what published cutoffs paid, post by post, plus the days no published cutoff covers yet, projected from each guard\'s assignment. Due on or before 24 December.'}
         actions={<>
           <button className="btn btn-line" type="button" disabled={!all.length} onClick={() => downloadFile(`13th month ${year}.csv`, csv())}>Download (CSV)</button>
           <button className="btn" type="button" disabled={!ready.length} onClick={() => setPaying(true)}>Create the payout cutoff</button>
@@ -79,7 +87,9 @@ export default function ThirteenthMonth() {
           <span className="muted small">{cutoffs.length ? `${cutoffs.length} published ${cutoffs.length === 1 ? 'cutoff' : 'cutoffs'}, ${dayMonth(cutoffs[0].from)} to ${dayMonth(cutoffs[cutoffs.length - 1].to)}` : `No published cutoff in ${year} yet`}</span></div>
         <div className="tile"><span className="label">Projected</span><span className="big" style={{ fontSize: 26 }}>{fmtMoney(add('projected'))}</span>
           <span className="muted small">{gaps.length ? `${gaps.map(span).join(', ')}, not paid yet` : 'Nothing left to project'}</span></div>
-        <div className="tile night on-night"><span className="label">13th month, {year}</span><span className="big" style={{ fontSize: 26 }}>{fmtMoney(add('amount'))}</span><span className="muted small">{all.length} employees</span></div>
+        <div className="tile night on-night"><span className="label">{split ? 'Payout' : '13th month'}, {year}</span><span className="big" style={{ fontSize: 26 }}>{fmtMoney(add('amount'))}</span><span className="muted small">{all.length} employees</span></div>
+        {(split || inCutoffs) && <div className="tile"><span className="label">Paid with each cutoff</span><span className="big" style={{ fontSize: 26 }}>{fmtMoney(add('in_cutoffs'))}</span>
+          <span className="muted small">{split ? `From ${dayMonth(addDays(payoutTo, 1))}, not in the payout` : 'Not in the payout'}</span></div>}
         <div className="tile"><span className="label">To fix first</span><span className="big">{blocked.length}</span></div>
       </div>
       {blocked.length > 0 && (
@@ -108,19 +118,20 @@ export default function ThirteenthMonth() {
         ) : (
           <div className={`table-wrap${q.isPlaceholderData ? ' is-stale' : ''}`}>
             <table className="table">
-              <thead><tr><th>Employee</th><th>Posts in {year}</th><th className="num">Released</th><th className="num">Projected</th><th className="num">13th month</th><th /></tr></thead>
+              <thead><tr><th>Employee</th><th>Posts in {year}</th><th className="num">Released</th><th className="num">Projected</th><th className="num">{split ? 'Payout' : '13th month'}</th>{inCutoffs && <th className="num">With each cutoff</th>}<th /></tr></thead>
               <tbody>{rows.slice(0, SHOW).map((r) => (
                 <Fragment key={r.person.id}>
                   <tr>
                     <td><Link className="cell-main" to={`/employees/${r.person.id}`}>{r.person.name}</Link><span className="cell-sub tabular">{r.person.employee_no}</span></td>
-                    <td>{[...new Set(r.pieces.map((p) => p.post))].join(', ')}</td>
+                    <td>{[...new Set(r.pieces.filter((p) => p.kind !== 'in_cutoff').map((p) => p.post))].join(', ')}</td>
                     <td className="num">{fmtMoney(r.released)}</td>
                     <td className="num">{fmtMoney(r.projected)}</td>
                     <td className="num"><b>{r.problems.length ? <span className="muted">Not yet</span> : fmtMoney(r.amount)}</b></td>
+                    {inCutoffs && <td className="num">{fmtMoney(r.in_cutoffs)}</td>}
                     <td><button className="link-btn" type="button" aria-expanded={open === r.person.id} onClick={() => toggle(r.person.id)}>{open === r.person.id ? 'Hide' : 'How'}</button></td>
                   </tr>
                   {open === r.person.id && (
-                    <tr><td colSpan={6}><Breakdown r={r} /></td></tr>
+                    <tr><td colSpan={inCutoffs ? 7 : 6}><Breakdown r={r} /></td></tr>
                   )}
                 </Fragment>
               ))}</tbody>
@@ -130,19 +141,21 @@ export default function ThirteenthMonth() {
         {rows.length > SHOW && <p className="pager">Showing {SHOW} of {rows.length}. Search to find one employee; the download has everyone.</p>}
       </div>
       <Dialog open={paying} title={`Create the 13th month payout · ${year}`} onClose={() => setPaying(false)}>
-        {paying && <Payout year={year} rows={ready} gaps={gaps} skipped={blocked.length} onClose={() => setPaying(false)} />}
+        {paying && <Payout year={year} rows={ready} gaps={gaps} payoutTo={payoutTo} skipped={blocked.length} onClose={() => setPaying(false)} />}
       </Dialog>
     </>
   );
 }
 
 function Breakdown({ r }: { r: ThirteenthRow }) {
+  const payout = r.pieces.filter((p) => p.kind !== 'in_cutoff');
+  const paid = r.pieces.filter((p) => p.kind === 'in_cutoff');
   return (
     <div className="stack" style={{ padding: '4px 0 8px' }}>
       <table className="table">
         <thead><tr><th>Post</th><th>From</th><th>To</th><th>Counted from</th><th className="num">Basic pay</th><th className="num">13th month</th></tr></thead>
         <tbody>
-          {r.pieces.map((p, i) => (
+          {payout.map((p, i) => (
             <tr key={i}>
               <td>{p.post}{p.problem && <span className="cell-sub" style={{ color: 'var(--red)' }}>{p.problem}</span>}</td>
               <td className="tabular">{fmtDate(p.from)}</td><td className="tabular">{fmtDate(p.to)}</td>
@@ -152,15 +165,24 @@ function Breakdown({ r }: { r: ThirteenthRow }) {
               <td className="num">{fmtMoney(p.basic)}</td><td className="num">{fmtMoney(p.share)}</td>
             </tr>
           ))}
-          <tr><td colSpan={4}><b>Total</b>{r.projected > 0 && <span className="muted small"> · released {fmtMoney(r.released)}, projected {fmtMoney(r.projected)}</span>}</td><td className="num"><b>{fmtMoney(r.basic)}</b></td><td className="num"><b>{fmtMoney(r.amount)}</b></td></tr>
+          <tr><td colSpan={4}><b>{paid.length ? 'Payout' : 'Total'}</b>{r.projected > 0 && <span className="muted small"> · released {fmtMoney(r.released)}, projected {fmtMoney(r.projected)}</span>}</td><td className="num"><b>{fmtMoney(r.basic)}</b></td><td className="num"><b>{fmtMoney(r.amount)}</b></td></tr>
+          {paid.map((p, i) => (
+            <tr key={`paid-${i}`}>
+              <td>{p.post}</td>
+              <td className="tabular">{fmtDate(p.from)}</td><td className="tabular">{fmtDate(p.to)}</td>
+              <td><span className="badge">Paid</span> <span className="small">with {p.cutoffs} published {p.cutoffs === 1 ? 'cutoff' : 'cutoffs'}, not in the payout</span></td>
+              <td className="num">{fmtMoney(p.basic)}</td><td className="num">{fmtMoney(p.share)}</td>
+            </tr>
+          ))}
+          {paid.length > 0 && <tr><td colSpan={5}><b>The year so far</b> <span className="muted small">· the payout and what the cutoffs paid</span></td><td className="num"><b>{fmtMoney(r.amount + r.in_cutoffs)}</b></td></tr>}
         </tbody>
       </table>
-      <p className="muted small">Released basic pay is what published cutoffs paid at each post: the lines its pay rule marks "13th month", and paid leave. Projected basic pay is the rule's basic pay lines for its duty days a month (hourly rate × regular hours × duty days), for the days no published cutoff covers yet. The 13th month is a twelfth of each, added up.</p>
+      <p className="muted small">Released basic pay is what published cutoffs paid at each post: the lines its pay rule marks "13th month", and paid leave. Projected basic pay is the rule's basic pay lines for its duty days a month (hourly rate × regular hours × duty days), for the days no published cutoff covers yet. The 13th month is a twelfth of each, added up. A cutoff that paid its own 13th month with the pay (from October) is left out of the payout.</p>
     </div>
   );
 }
 
-function Payout({ year, rows, gaps, skipped, onClose }: { year: number; rows: ThirteenthRow[]; gaps: { from: string; to: string }[]; skipped: number; onClose: () => void }) {
+function Payout({ year, rows, gaps, payoutTo, skipped, onClose }: { year: number; rows: ThirteenthRow[]; gaps: { from: string; to: string }[]; payoutTo: string; skipped: number; onClose: () => void }) {
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
@@ -188,7 +210,7 @@ function Payout({ year, rows, gaps, skipped, onClose }: { year: number; rows: Th
         id = made.data.id as string;
       }
       const lines = paid.map((r) => {
-        const pieces = r.pieces.filter((p) => projected || p.kind === 'released');
+        const pieces = r.pieces.filter((p) => p.kind === 'released' || (projected && p.kind === 'projected'));
         return {
           employee_no: r.person.employee_no,
           site_name: [...new Set(pieces.map((p) => p.post))].join(', '),
@@ -210,6 +232,7 @@ function Payout({ year, rows, gaps, skipped, onClose }: { year: number; rows: Th
   return (
     <div className="stack">
       <p>This makes a cutoff called <b>13th month pay {year}</b> with a payslip for each of the <b>{paid.length}</b> employees, {fmtMoney(total)} in all{skipped ? `, leaving out ${skipped} who still need a rate or rule` : ''}. Check it there, then publish it to the employees.</p>
+      {payoutTo < `${year}-12-31` && <p className="muted small">It pays January to {fmtDate(payoutTo)}, and any later cutoff published without its own 13th month. The cutoffs from {fmtDate(addDays(payoutTo, 1))} pay theirs with the pay.</p>}
       {gaps.length > 0 && (
         <label className="check" style={{ alignItems: 'flex-start' }}>
           <input type="checkbox" checked={projected} onChange={(e) => setProjected(e.target.checked)} style={{ marginTop: 3 }} />

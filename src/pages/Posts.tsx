@@ -5,10 +5,10 @@ import { supabase, PORTAL_URL } from '../lib/supabase';
 import { useAuth } from '../lib/auth';
 import { errorText, fmtDate } from '../lib/format';
 import { parseLocation } from '../lib/attendance';
-import { useAreas } from '../lib/refs';
+import { useAreas, useWageRegions } from '../lib/refs';
 import { Badge, Dialog, Empty, ErrorState, Loading, PageHead, SelectField, Tabs, TextArea, TextField, useToast } from '../ui/kit';
 
-export interface Site { id: string; name: string; code: string | null; client_id: string | null; area_id: string | null; address: string | null; city: string | null; province: string | null; region: string | null; guards_required: number; is_active: boolean; notes: string | null; latitude: number | null; longitude: number | null; geofence_radius_m: number; pay_rule_id: string | null; duty_hours: number; first_shift_start: string }
+export interface Site { id: string; name: string; code: string | null; client_id: string | null; area_id: string | null; address: string | null; city: string | null; province: string | null; region: string | null; guards_required: number; is_active: boolean; notes: string | null; latitude: number | null; longitude: number | null; geofence_radius_m: number; pay_rule_id: string | null; duty_hours: number; first_shift_start: string; wage_region_id?: string | null }
 
 export function useClients() {
   return useQuery({
@@ -78,6 +78,7 @@ export function SiteForm({ site, onDone }: { site?: Site; onDone: () => void }) 
   const toast = useToast();
   const areas = useAreas();
   const clients = useClients();
+  const regions = useWageRegions();
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -97,7 +98,7 @@ export function SiteForm({ site, onDone }: { site?: Site; onDone: () => void }) 
       name: f.name.trim(), code: f.code.trim() || null, client_id: f.client_id || null, area_id: f.area_id || null, address: f.address.trim() || null,
       city: f.city.trim() || null, province: f.province.trim() || null, region: f.region.trim() || null, guards_required: Number(f.guards_required || 0),
       latitude: point?.lat ?? null, longitude: point?.lng ?? null, geofence_radius_m: radius, is_active: f.is_active === 'yes', notes: f.notes.trim() || null,
-      duty_hours: Number(f.duty_hours || 12), first_shift_start: f.first_shift_start || '06:00',
+      duty_hours: Number(f.duty_hours || 12), first_shift_start: f.first_shift_start || '06:00', wage_region_id: f.wage_region_id || null,
     };
     setBusy(true);
     const res = site ? await supabase.from('sites').update(row).eq('id', site.id) : await supabase.from('sites').insert(row);
@@ -127,8 +128,13 @@ export function SiteForm({ site, onDone }: { site?: Site; onDone: () => void }) 
       <div className="form-row">
         <TextField label="City or town" name="city" optional defaultValue={site?.city ?? ''} />
         <TextField label="Province" name="province" optional defaultValue={site?.province ?? ''} />
-        <TextField label="Region (for the wage order)" name="region" optional defaultValue={site?.region ?? ''} />
+        <TextField label="Region" name="region" optional defaultValue={site?.region ?? ''} />
       </div>
+      <SelectField
+        label="Minimum wage region" name="wage_region_id" optional defaultValue={site?.wage_region_id ?? ''} placeholder="The area's region"
+        options={(regions.data ?? []).map((r) => ({ value: r.id, label: r.name }))}
+        hint="Only where the post is in another region than its area. A post with no hourly rate of its own pays its region's minimum wage."
+      />
       <div className="form-row">
         <TextField
           label="Location for time in and out" name="location" optional inputMode="decimal" autoComplete="off"

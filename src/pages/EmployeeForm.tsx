@@ -5,25 +5,26 @@ import { errorText } from '../lib/format';
 import { EMPLOYEE_STATUS, EMPLOYMENT_TYPE, options } from '../lib/labels';
 import { useAreas, useSites } from '../lib/refs';
 import { SelectField, TextArea, TextField, useToast } from '../ui/kit';
+import { useEmployeeTypes } from './paySettings';
 
 export interface EmployeeRow {
   id: string; user_id: string | null; employee_no: string; first_name: string; middle_name: string | null; last_name: string; suffix: string | null;
   birthdate: string | null; sex: string | null; civil_status: string | null; mobile_no: string | null; email: string | null;
-  present_address: string | null; provincial_address: string | null; position: string; is_field: boolean; employment_type: string; status: string;
+  present_address: string | null; provincial_address: string | null; position: string; is_field: boolean; employment_type: string; status: string; employee_type?: string;
   date_hired: string | null; date_regularized: string | null; date_separated: string | null; separation_reason: string | null;
   area_id: string | null; site_id: string | null; floating_since: string | null; emergency_contact_name: string | null;
   emergency_contact_relation: string | null; emergency_contact_phone: string | null; notes: string | null;
 }
 
 const FIELDS = ['employee_no', 'first_name', 'middle_name', 'last_name', 'suffix', 'birthdate', 'sex', 'civil_status', 'mobile_no', 'email',
-  'present_address', 'provincial_address', 'position', 'employment_type', 'status', 'date_hired', 'date_regularized', 'date_separated',
+  'present_address', 'provincial_address', 'position', 'employee_type', 'employment_type', 'status', 'date_hired', 'date_regularized', 'date_separated',
   'separation_reason', 'area_id', 'site_id', 'emergency_contact_name', 'emergency_contact_relation', 'emergency_contact_phone', 'notes'] as const;
 
 type Values = Record<(typeof FIELDS)[number], string> & { is_field: boolean };
 
 const blank = (): Values => ({
   ...(Object.fromEntries(FIELDS.map((f) => [f, ''])) as Record<(typeof FIELDS)[number], string>),
-  position: 'Security Guard', employment_type: 'probationary', status: 'active', is_field: true,
+  position: 'Security Guard', employee_type: 'guard', employment_type: 'probationary', status: 'active', is_field: true,
 });
 
 export function EmployeeForm({ employee, onSaved, onCancel }: { employee?: EmployeeRow; onSaved: (id: string) => void; onCancel: () => void }) {
@@ -39,6 +40,7 @@ export function EmployeeForm({ employee, onSaved, onCancel }: { employee?: Emplo
   const [busy, setBusy] = useState(false);
   const areas = useAreas();
   const sites = useSites();
+  const types = useEmployeeTypes();
   const qc = useQueryClient();
   const toast = useToast();
   const set = (k: keyof Values) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value });
@@ -51,6 +53,7 @@ export function EmployeeForm({ employee, onSaved, onCancel }: { employee?: Emplo
     if (!v.first_name.trim()) errs.first_name = 'Enter the first name.';
     if (!v.last_name.trim()) errs.last_name = 'Enter the last name.';
     if (!v.position.trim()) errs.position = 'Enter the position.';
+    if (!v.employee_type) errs.employee_type = 'Choose the type.';
     if (v.mobile_no && !/^(?:\+?63|0)?9\d{9}$/.test(v.mobile_no.replace(/[^\d+]/g, ''))) errs.mobile_no = 'Use a mobile number like 0917 123 4567.';
     if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) errs.email = 'Enter a valid email address.';
     setErrors(errs);
@@ -76,6 +79,12 @@ export function EmployeeForm({ employee, onSaved, onCancel }: { employee?: Emplo
       <div className="form-row">
         <TextField label="Employee number" value={v.employee_no} onChange={set('employee_no')} error={errors.employee_no} />
         <TextField label="Position" value={v.position} onChange={set('position')} error={errors.position} />
+        <SelectField
+          label="Type" value={v.employee_type} error={errors.employee_type}
+          options={(types.data ?? []).filter((t) => t.is_active || t.code === v.employee_type).map((t) => ({ value: t.code, label: t.name }))}
+          onChange={(e) => { const t = types.data?.find((x) => x.code === e.target.value); setV({ ...v, employee_type: e.target.value, is_field: t ? t.is_field : v.is_field }); }}
+          hint="Sets the allowances, and for janitors the minimum wage."
+        />
         <SelectField label="Employment" value={v.employment_type} onChange={set('employment_type')} options={options(EMPLOYMENT_TYPE)} />
       </div>
       <div className="form-row">

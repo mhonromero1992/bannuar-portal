@@ -221,9 +221,10 @@ console.log('HR portal');
   await shots.take('hr-pay-rules', { edit: page.getByRole('row', { name: /Acme Mart standard/ }).getByRole('button', { name: 'Edit' }), tabs: page.getByRole('tablist').first() });
   await page.getByRole('row', { name: /Acme Mart standard/ }).getByRole('button', { name: 'Edit' }).click();
   await dlg().getByText('Example: ₱100.00 an hour').waitFor();
-  await shots.take('hr-pay-rule', { formula: dlg().getByLabel('Line 3 formula'), example: dlg().locator('.callout').first() });
+  // the example is the rule's last callout (a rule without holiday lines shows a warning first)
+  await shots.take('hr-pay-rule', { formula: dlg().getByLabel('Line 3 formula'), example: dlg().locator('.callout').last() });
   await dlg().locator('.dialog-body').evaluate((e) => e.scrollBy(0, 420));
-  await shots.take('hr-pay-rule-2', { example: dlg().locator('.callout').first() });
+  await shots.take('hr-pay-rule-2', { example: dlg().locator('.callout').last() });
   await page.keyboard.press('Escape');
 
   await go('/payroll');
